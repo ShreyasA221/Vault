@@ -1,0 +1,223 @@
+
+enum RecurringDepositStatus {
+  active('Active'),
+  matured('Matured'),
+  closed('Closed'),
+  prematurelyClosed('Prematurely Closed');
+
+  final String databaseValue;
+
+  const RecurringDepositStatus(this.databaseValue);
+
+  static RecurringDepositStatus fromDatabase(String value) {
+    return RecurringDepositStatus.values.firstWhere(
+      (status) => status.databaseValue == value,
+      orElse: () => RecurringDepositStatus.active,
+    );
+  }
+}
+
+enum RDInstallmentStatus {
+  pending('Pending'),
+  paid('Paid');
+
+  final String databaseValue;
+
+  const RDInstallmentStatus(this.databaseValue);
+
+  static RDInstallmentStatus fromDatabase(String value) {
+    return RDInstallmentStatus.values.firstWhere(
+      (status) => status.databaseValue == value,
+      orElse: () => RDInstallmentStatus.pending,
+    );
+  }
+}
+
+class RecurringDeposit {
+  final int? id;
+  final String rdName;
+  final int bankId;
+  final String? rdNumber;
+
+  // Monetary amounts are stored in paise.
+  final int monthlyInstallment;
+  final double interestRate;
+
+  final DateTime startDate;
+  final DateTime maturityDate;
+  final int maturityAmount;
+
+  final int? installmentDay;
+  final int? linkedSavingsAccountId;
+  final bool autoDebit;
+
+  final RecurringDepositStatus status;
+  final String? notes;
+
+  final String createdAt;
+  final String updatedAt;
+
+  const RecurringDeposit({
+    this.id,
+    required this.rdName,
+    required this.bankId,
+    this.rdNumber,
+    required this.monthlyInstallment,
+    required this.interestRate,
+    required this.startDate,
+    required this.maturityDate,
+    required this.maturityAmount,
+    this.installmentDay,
+    this.linkedSavingsAccountId,
+    this.autoDebit = false,
+    this.status = RecurringDepositStatus.active,
+    this.notes,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  bool get isActive => status == RecurringDepositStatus.active;
+
+  bool get isMatured => status == RecurringDepositStatus.matured;
+
+  factory RecurringDeposit.fromMap(Map<String, dynamic> map) {
+    return RecurringDeposit(
+      id: map['id'] as int?,
+      rdName: map['rd_name'] as String,
+      bankId: map['bank_id'] as int,
+      rdNumber: map['rd_number'] as String?,
+      monthlyInstallment: map['monthly_installment'] as int,
+      interestRate: (map['interest_rate'] as num).toDouble(),
+      startDate: DateTime.parse(map['start_date'] as String),
+      maturityDate: DateTime.parse(map['maturity_date'] as String),
+      maturityAmount: map['maturity_amount'] as int,
+      installmentDay: map['installment_day'] as int?,
+      linkedSavingsAccountId:
+          map['linked_savings_account_id'] as int?,
+      autoDebit: (map['auto_debit'] as int) == 1,
+      status: RecurringDepositStatus.fromDatabase(
+        map['status'] as String,
+      ),
+      notes: map['notes'] as String?,
+      createdAt: map['created_at'] as String,
+      updatedAt: map['updated_at'] as String,
+    );
+  }
+
+  Map<String, dynamic> toMap() {
+    return {
+      'rd_name': rdName,
+      'bank_id': bankId,
+      'rd_number': rdNumber,
+      'monthly_installment': monthlyInstallment,
+      'interest_rate': interestRate,
+      'start_date': startDate.toIso8601String(),
+      'maturity_date': maturityDate.toIso8601String(),
+      'maturity_amount': maturityAmount,
+      'installment_day': installmentDay,
+      'linked_savings_account_id': linkedSavingsAccountId,
+      'auto_debit': autoDebit ? 1 : 0,
+      'status': status.databaseValue,
+      'notes': notes,
+      'created_at': createdAt,
+      'updated_at': updatedAt,
+    };
+  }
+  
+  RecurringDeposit copyWithId(int newId) {
+  return RecurringDeposit(
+    id: newId,
+    rdName: rdName,
+    bankId: bankId,
+    rdNumber: rdNumber,
+    monthlyInstallment: monthlyInstallment,
+    interestRate: interestRate,
+    startDate: startDate,
+    maturityDate: maturityDate,
+    maturityAmount: maturityAmount,
+    installmentDay: installmentDay,
+    linkedSavingsAccountId: linkedSavingsAccountId,
+    autoDebit: autoDebit,
+    status: status,
+    notes: notes,
+    createdAt: createdAt,
+    updatedAt: updatedAt,
+  );
+}
+}
+
+class RDInstallment {
+  final int? id;
+  final int rdId;
+  final String installmentMonth;
+  final DateTime dueDate;
+
+  // Monetary amounts are stored in paise.
+  final int amountDue;
+  final DateTime? paidDate;
+
+  final RDInstallmentStatus status;
+  final String? notes;
+
+  final String createdAt;
+  final String updatedAt;
+
+  const RDInstallment({
+    this.id,
+    required this.rdId,
+    required this.installmentMonth,
+    required this.dueDate,
+    required this.amountDue,
+    this.paidDate,
+    this.status = RDInstallmentStatus.pending,
+    this.notes,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  bool get isPaid => status == RDInstallmentStatus.paid;
+
+  bool get isMissed {
+    if (isPaid) return false;
+
+    final today = DateTime.now();
+    final currentDate = DateTime(today.year, today.month, today.day);
+    final due = DateTime(dueDate.year, dueDate.month, dueDate.day);
+
+    return due.isBefore(currentDate);
+  }
+
+  factory RDInstallment.fromMap(Map<String, dynamic> map) {
+    return RDInstallment(
+      id: map['id'] as int?,
+      rdId: map['rd_id'] as int,
+      installmentMonth: map['installment_month'] as String,
+      dueDate: DateTime.parse(map['due_date'] as String),
+      amountDue: map['amount_due'] as int,
+      paidDate: map['paid_date'] != null
+          ? DateTime.parse(map['paid_date'] as String)
+          : null,
+      status: RDInstallmentStatus.fromDatabase(
+        map['status'] as String,
+      ),
+      notes: map['notes'] as String?,
+      createdAt: map['created_at'] as String,
+      updatedAt: map['updated_at'] as String,
+    );
+  }
+
+  Map<String, dynamic> toMap() {
+    return {
+      'rd_id': rdId,
+      'installment_month': installmentMonth,
+      'due_date': dueDate.toIso8601String(),
+      'amount_due': amountDue,
+      'amount_paid': isPaid ? amountDue : 0,
+      'paid_date': paidDate?.toIso8601String(),
+      'status': status.databaseValue,
+      'notes': notes,
+      'created_at': createdAt,
+      'updated_at': updatedAt,
+    };
+  }
+}
