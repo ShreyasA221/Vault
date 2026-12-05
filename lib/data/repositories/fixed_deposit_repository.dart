@@ -1,6 +1,7 @@
 
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import '../../app/services/date_time_service.dart';
 import '../../models/fixed_deposit.dart';
 
 class FixedDepositRepository {
@@ -46,6 +47,25 @@ class FixedDepositRepository {
     );
 
     return rows.map((row) => row['user_id'] as int).toList();
+  }
+
+  /// Holder ids for every deposit, keyed by deposit id.
+  Future<Map<int, List<int>>> getHoldersByDeposit() async {
+    final rows = await database.query(
+      'fd_holders',
+      columns: ['fd_id', 'user_id'],
+      orderBy: 'fd_id ASC, user_id ASC',
+    );
+
+    final holders = <int, List<int>>{};
+
+    for (final row in rows) {
+      holders
+          .putIfAbsent(row['fd_id'] as int, () => [])
+          .add(row['user_id'] as int);
+    }
+
+    return holders;
   }
 
   Future<int> insertFixedDeposit(
@@ -102,7 +122,7 @@ class FixedDepositRepository {
       'fixed_deposits',
       {
         'status': status.databaseValue,
-        'updated_at': DateTime.now().toIso8601String(),
+        'updated_at': DateTimeService.timestamp(),
       },
       where: 'id = ?',
       whereArgs: [fdId],

@@ -1,15 +1,14 @@
-
 import 'package:material_ui/material_ui.dart';
 
+import '../../../app/services/date_time_service.dart';
+import '../../../constants/app_strings.dart';
 import '../../../models/app_bank.dart';
+import '../../../shared/form_dialog.dart';
 
 class BankFormDialog extends StatefulWidget {
   final Bank? bank;
 
-  const BankFormDialog({
-    super.key,
-    this.bank,
-  });
+  const BankFormDialog({super.key, this.bank});
 
   @override
   State<BankFormDialog> createState() => _BankFormDialogState();
@@ -32,21 +31,13 @@ class _BankFormDialogState extends State<BankFormDialog> {
 
     final bank = widget.bank;
 
-    _bankNameController = TextEditingController(
-      text: bank?.bankName ?? '',
-    );
-    _shortNameController = TextEditingController(
-      text: bank?.shortName ?? '',
-    );
+    _bankNameController = TextEditingController(text: bank?.bankName ?? '');
+    _shortNameController = TextEditingController(text: bank?.shortName ?? '');
     _branchNameController = TextEditingController(
       text: bank?.branchName ?? '',
     );
-    _ifscController = TextEditingController(
-      text: bank?.ifscCode ?? '',
-    );
-    _notesController = TextEditingController(
-      text: bank?.notes ?? '',
-    );
+    _ifscController = TextEditingController(text: bank?.ifscCode ?? '');
+    _notesController = TextEditingController(text: bank?.notes ?? '');
   }
 
   @override
@@ -62,7 +53,8 @@ class _BankFormDialogState extends State<BankFormDialog> {
   void _save() {
     if (!_formKey.currentState!.validate()) return;
 
-    final now = DateTime.now().toIso8601String();
+    final now = DateTimeService.timestamp();
+    final notes = _notesController.text.trim();
 
     final bank = Bank(
       id: widget.bank?.id,
@@ -70,9 +62,7 @@ class _BankFormDialogState extends State<BankFormDialog> {
       shortName: _shortNameController.text.trim(),
       branchName: _branchNameController.text.trim(),
       ifscCode: _ifscController.text.trim().toUpperCase(),
-      notes: _notesController.text.trim().isEmpty
-          ? null
-          : _notesController.text.trim(),
+      notes: notes.isEmpty ? null : notes,
       createdAt: widget.bank?.createdAt ?? now,
       updatedAt: now,
     );
@@ -80,166 +70,96 @@ class _BankFormDialogState extends State<BankFormDialog> {
     Navigator.of(context).pop(bank);
   }
 
-  String? _requiredValidator(String? value, String fieldName) {
-    if (value == null || value.trim().isEmpty) {
-      return '$fieldName is required';
-    }
-
-    return null;
+  String? _required(String? value, String field) {
+    return value == null || value.trim().isEmpty
+        ? FormStrings.required(field)
+        : null;
   }
 
   String? _validateIfsc(String? value) {
-    final requiredError = _requiredValidator(value, 'IFSC code');
+    final missing = _required(value, BankStrings.ifscCode);
 
-    if (requiredError != null) return requiredError;
+    if (missing != null) return missing;
 
     final ifsc = value!.trim().toUpperCase();
 
+    // Four letters, a zero, then six alphanumerics.
     if (!RegExp(r'^[A-Z]{4}0[A-Z0-9]{6}$').hasMatch(ifsc)) {
-      return 'Enter a valid 11-character IFSC code';
+      return BankStrings.invalidIfsc;
     }
 
     return null;
-  }
-
-  InputDecoration _decoration(String label, IconData icon) {
-    final colors = Theme.of(context).colorScheme;
-
-    return InputDecoration(
-      labelText: label,
-      prefixIcon: Icon(icon, size: 19),
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(9),
-      ),
-      enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(9),
-        borderSide: BorderSide(color: colors.outlineVariant),
-      ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(9),
-        borderSide: BorderSide(color: colors.primary, width: 1.5),
-      ),
-      contentPadding: const EdgeInsets.symmetric(
-        horizontal: 14,
-        vertical: 15,
-      ),
-    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-
-    return Dialog(
-      backgroundColor: colors.surface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: SizedBox(
-        width: 480,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: Form(
-            key: _formKey,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  _isEditing ? 'Edit Bank' : 'Add Bank',
-                  style: const TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  'Enter the bank and branch details.',
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(height: 24),
-
-                TextFormField(
-                  controller: _bankNameController,
-                  decoration: _decoration(
-                    'Bank Name',
-                    Icons.account_balance_outlined,
-                  ),
-                  validator: (value) =>
-                      _requiredValidator(value, 'Bank name'),
-                  textCapitalization: TextCapitalization.words,
-                ),
-                const SizedBox(height: 16),
-
-                TextFormField(
-                  controller: _shortNameController,
-                  decoration: _decoration(
-                    'Short Name',
-                    Icons.short_text_rounded,
-                  ),
-                  validator: (value) =>
-                      _requiredValidator(value, 'Short name'),
-                  textCapitalization: TextCapitalization.characters,
-                ),
-                const SizedBox(height: 16),
-
-                TextFormField(
-                  controller: _branchNameController,
-                  decoration: _decoration(
-                    'Branch Name',
-                    Icons.location_on_outlined,
-                  ),
-                  validator: (value) =>
-                      _requiredValidator(value, 'Branch name'),
-                  textCapitalization: TextCapitalization.words,
-                ),
-                const SizedBox(height: 16),
-
-                TextFormField(
-                  controller: _ifscController,
-                  decoration: _decoration(
-                    'IFSC Code',
-                    Icons.tag_rounded,
-                  ),
-                  validator: _validateIfsc,
-                  textCapitalization: TextCapitalization.characters,
-                  maxLength: 11,
-                ),
-                const SizedBox(height: 8),
-
-                TextFormField(
-                  controller: _notesController,
-                  decoration: _decoration(
-                    'Notes (Optional)',
-                    Icons.notes_rounded,
-                  ),
-                  maxLines: 3,
-                  textCapitalization: TextCapitalization.sentences,
-                ),
-                const SizedBox(height: 24),
-
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    TextButton(
-                      onPressed: () => Navigator.of(context).pop(),
-                      child: const Text('Cancel'),
-                    ),
-                    const SizedBox(width: 10),
-                    FilledButton(
-                      onPressed: _save,
-                      child: Text(_isEditing ? 'Save Changes' : 'Add Bank'),
-                    ),
-                  ],
-                ),
-              ],
+    return FormDialogShell(
+      title: _isEditing ? BankStrings.editTitle : BankStrings.addTitle,
+      description: BankStrings.formDescription,
+      width: 520,
+      formKey: _formKey,
+      onCancel: () => Navigator.of(context).pop(),
+      onSubmit: _save,
+      submitLabel:
+          _isEditing ? CommonStrings.saveChanges : BankStrings.addSubmit,
+      children: [
+        FormRow(
+          children: [
+            TextFormField(
+              controller: _bankNameController,
+              textCapitalization: TextCapitalization.words,
+              decoration: const InputDecoration(
+                labelText: BankStrings.bankName,
+                prefixIcon: Icon(Icons.account_balance_outlined, size: 19),
+              ),
+              validator: (value) => _required(value, BankStrings.bankName),
             ),
+            TextFormField(
+              controller: _shortNameController,
+              textCapitalization: TextCapitalization.characters,
+              decoration: const InputDecoration(
+                labelText: BankStrings.shortName,
+                prefixIcon: Icon(Icons.short_text_rounded, size: 19),
+              ),
+              validator: (value) => _required(value, BankStrings.shortName),
+            ),
+          ],
+        ),
+        FormRow(
+          children: [
+            TextFormField(
+              controller: _branchNameController,
+              textCapitalization: TextCapitalization.words,
+              decoration: const InputDecoration(
+                labelText: BankStrings.branchName,
+                prefixIcon: Icon(Icons.location_on_outlined, size: 19),
+              ),
+              validator: (value) =>
+                  _required(value, BankStrings.branchName),
+            ),
+            TextFormField(
+              controller: _ifscController,
+              textCapitalization: TextCapitalization.characters,
+              maxLength: 11,
+              decoration: const InputDecoration(
+                labelText: BankStrings.ifscCode,
+                counterText: '',
+                prefixIcon: Icon(Icons.tag_rounded, size: 19),
+              ),
+              validator: _validateIfsc,
+            ),
+          ],
+        ),
+        TextFormField(
+          controller: _notesController,
+          maxLines: 3,
+          textCapitalization: TextCapitalization.sentences,
+          decoration: const InputDecoration(
+            labelText: CommonStrings.notes,
+            hintText: CommonStrings.optional,
           ),
         ),
-      ),
+      ],
     );
   }
 }

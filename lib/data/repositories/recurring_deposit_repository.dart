@@ -1,6 +1,7 @@
 
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import '../../app/services/date_time_service.dart';
 import '../../models/recurring_deposit.dart';
 
 class RecurringDepositRepository {
@@ -46,6 +47,46 @@ class RecurringDepositRepository {
     );
 
     return rows.map((row) => row['user_id'] as int).toList();
+  }
+
+  /// Holder ids for every deposit, keyed by deposit id.
+  Future<Map<int, List<int>>> getHoldersByDeposit() async {
+    final rows = await database.query(
+      'rd_holders',
+      columns: ['rd_id', 'user_id'],
+      orderBy: 'rd_id ASC, user_id ASC',
+    );
+
+    final holders = <int, List<int>>{};
+
+    for (final row in rows) {
+      holders
+          .putIfAbsent(row['rd_id'] as int, () => [])
+          .add(row['user_id'] as int);
+    }
+
+    return holders;
+  }
+
+  /// Total paid into each deposit so far, keyed by deposit id.
+  ///
+  /// This is what an RD is actually worth today, as opposed to what it will
+  /// be worth at maturity.
+  Future<Map<int, int>> getPaidTotals() async {
+    final rows = await database.rawQuery(
+      '''
+      SELECT rd_id, SUM(amount_paid) AS paid
+      FROM rd_installments
+      WHERE status = ?
+      GROUP BY rd_id
+      ''',
+      [RDInstallmentStatus.paid.databaseValue],
+    );
+
+    return {
+      for (final row in rows)
+        row['rd_id'] as int: (row['paid'] as int?) ?? 0,
+    };
   }
 
   Future<int> insertRecurringDeposit(
@@ -95,8 +136,14 @@ class RecurringDepositRepository {
 
       final scheduleChanged =
           existing.monthlyInstallment != deposit.monthlyInstallment ||
-          !_sameDate(existing.startDate, deposit.startDate) ||
-          !_sameDate(existing.maturityDate, deposit.maturityDate) ||
+          !DateTimeService.isSameDate(
+            existing.startDate,
+            deposit.startDate,
+          ) ||
+          !DateTimeService.isSameDate(
+            existing.maturityDate,
+            deposit.maturityDate,
+          ) ||
           existing.installmentDay != deposit.installmentDay;
 
       if (scheduleChanged) {
@@ -157,7 +204,7 @@ class RecurringDepositRepository {
   }
 
   Future<void> markInstallmentPaid(int installmentId) async {
-    final now = DateTime.now().toIso8601String();
+    final now = DateTimeService.timestamp();
 
     final updated = await database.rawUpdate(
       '''
@@ -183,7 +230,7 @@ class RecurringDepositRepository {
   }
 
   Future<void> markInstallmentPending(int installmentId) async {
-    final now = DateTime.now().toIso8601String();
+    final now = DateTimeService.timestamp();
 
     final updated = await database.update(
       'rd_installments',
@@ -210,7 +257,7 @@ class RecurringDepositRepository {
       'recurring_deposits',
       {
         'status': status.databaseValue,
-        'updated_at': DateTime.now().toIso8601String(),
+        'updated_at': DateTimeService.timestamp(),
       },
       where: 'id = ?',
       whereArgs: [rdId],
@@ -258,32 +305,29 @@ class RecurringDepositRepository {
     var month = start.month;
 
     final installmentDay = deposit.installmentDay ?? start.day;
-    final now = DateTime.now().toIso8601String();
+    final startDate = DateTimeService.dateOnly(start);
+    final now = DateTimeService.timestamp();
 
     while (year < maturity.year ||
         (year == maturity.year && month <= maturity.month)) {
-      final lastDay = DateTime(year, month + 1, 0).day;
-      final day = installmentDay.clamp(1, lastDay);
-
-      var dueDate = DateTime(year, month, day);
+      // Rolls a "due on the 31st" schedule onto shorter months.
+      var dueDate = DateTimeService.dateInMonth(year, month, installmentDay);
 
       // The first installment cannot be due before the RD starts.
       if (year == start.year &&
           month == start.month &&
-          dueDate.isBefore(DateTime(start.year, start.month, start.day))) {
-        dueDate = DateTime(start.year, start.month, start.day);
+          dueDate.isBefore(startDate)) {
+        dueDate = startDate;
       }
 
-      final installmentMonth =
-          '${year.toString().padLeft(4, '0')}-'
-          '${month.toString().padLeft(2, '0')}';
+      final installmentMonth = DateTimeService.monthKey(year, month);
 
       await txn.insert(
         'rd_installments',
         {
           'rd_id': deposit.id,
           'installment_month': installmentMonth,
-          'due_date': dueDate.toIso8601String(),
+          'due_date': DateTimeService.store(dueDate),
           'amount_due': deposit.monthlyInstallment,
           'amount_paid': 0,
           'paid_date': null,
@@ -341,9 +385,4 @@ class RecurringDepositRepository {
     }
   }
 
-  bool _sameDate(DateTime a, DateTime b) {
-    return a.year == b.year &&
-        a.month == b.month &&
-        a.day == b.day;
-  }
 }

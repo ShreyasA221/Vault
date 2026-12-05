@@ -1,275 +1,200 @@
-
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../models/fixed_deposit.dart';
+import '../../app/services/date_time_service.dart';
+import '../../constants/app_strings.dart';
+import '../../data/providers/bank_provider.dart';
+import '../../data/providers/fixed_deposits_provider.dart';
+import '../../data/providers/user_providers.dart';
 import '../../models/app_bank.dart';
 import '../../models/app_user.dart';
-import '../../data/providers/bank_provider.dart';
-import '../../data/providers/user_providers.dart';
-import '../../data/providers/fixed_deposits_provider.dart';
+import '../../models/fixed_deposit.dart';
+import '../../shared/info_field.dart';
+import '../../shared/list_toolbar.dart';
+import '../../shared/money.dart';
+import '../../shared/page_layout.dart';
+import '../../shared/record_editors.dart';
+import '../../shared/record_card.dart';
+import '../../shared/state_views.dart';
+import '../../shared/status_badge.dart';
 
-import 'fixed_deposit_form.dart';
+final _sortOptions = <SortOption<FixedDeposit>>[
+  SortOption(
+    label: DepositStrings.maturityDate,
+    compare: (a, b) => a.maturityDate.compareTo(b.maturityDate),
+  ),
+  SortOption(
+    label: DepositStrings.fieldPrincipal,
+    compare: (a, b) => a.principalAmount.compareTo(b.principalAmount),
+    defaultAscending: false,
+  ),
+  SortOption(
+    label: DepositStrings.fieldMaturityValue,
+    compare: (a, b) => a.maturityAmount.compareTo(b.maturityAmount),
+    defaultAscending: false,
+  ),
+  SortOption(
+    label: DepositStrings.interestRate,
+    compare: (a, b) => a.interestRate.compareTo(b.interestRate),
+    defaultAscending: false,
+  ),
+  SortOption(
+    label: DepositStrings.startDate,
+    compare: (a, b) => a.startDate.compareTo(b.startDate),
+    defaultAscending: false,
+  ),
+  SortOption(
+    label: SortStrings.name,
+    compare: (a, b) =>
+        a.fdName.toLowerCase().compareTo(b.fdName.toLowerCase()),
+  ),
+];
 
-class FixedDepositsPage extends ConsumerWidget {
+class FixedDepositsPage extends ConsumerStatefulWidget {
   const FixedDepositsPage({super.key});
 
-  Future<void> _showDepositDialog(
-    BuildContext context,
-    WidgetRef ref, {
-    FixedDeposit? deposit,
-  }) async {
-    List<int> holderIds = [];
+  @override
+  ConsumerState<FixedDepositsPage> createState() => _FixedDepositsPageState();
+}
 
-    if (deposit != null) {
-      holderIds = await ref
-          .read(fixedDepositsProvider.notifier)
-          .getHolderIds(deposit.id!);
+class _FixedDepositsPageState extends ConsumerState<FixedDepositsPage> {
+  SortState<FixedDeposit> _sort = const SortState();
+  bool _showInactive = false;
 
-      if (!context.mounted) return;
-    }
+  Future<void> _showDepositDialog({FixedDeposit? deposit}) =>
+      editFixedDeposit(context, ref, deposit: deposit);
 
-    final result = await showDialog<FixedDepositFormResult>(
-      context: context,
-      builder: (_) => FixedDepositFormDialog(
-        deposit: deposit,
-        initialHolderIds: holderIds,
-      ),
-    );
-
-    if (result == null || !context.mounted) return;
-
-    try {
-      final notifier = ref.read(fixedDepositsProvider.notifier);
-
-      if (result.deposit.id == null) {
-        await notifier.addFixedDeposit(
-          result.deposit,
-          result.holderIds,
-        );
-      } else {
-        await notifier.updateFixedDeposit(
-          result.deposit,
-          result.holderIds,
-        );
-      }
-
-      if (!context.mounted) return;
-
-      _showMessage(
-        context,
-        result.deposit.id == null
-            ? 'Fixed deposit added successfully.'
-            : 'Fixed deposit updated successfully.',
-      );
-    } catch (e) {
-      if (!context.mounted) return;
-      _showMessage(
-        context,
-        'Could not save fixed deposit: $e',
-        isError: true,
-      );
-    }
-  }
-
-  Future<void> _deleteDeposit(
-    BuildContext context,
-    WidgetRef ref,
+  Future<void> _changeStatus(
     FixedDeposit deposit,
-  ) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) {
-        return AlertDialog(
-          title: const Text('Delete Fixed Deposit'),
-          content: Text(
-            'Delete ${deposit.fdName} permanently?\n\n'
-            'This action cannot be undone.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: Theme.of(dialogContext).colorScheme.error,
-                foregroundColor: Theme.of(dialogContext).colorScheme.onError,
-              ),
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('Delete'),
-            ),
-          ],
-        );
-      },
-    );
+    FixedDepositStatus status,
+  ) =>
+      changeFixedDepositStatus(context, ref, deposit, status);
 
-    if (confirmed != true || !context.mounted) return;
-
-    try {
-      await ref
-          .read(fixedDepositsProvider.notifier)
-          .deleteFixedDeposit(deposit.id!);
-
-      if (!context.mounted) return;
-      _showMessage(context, 'Fixed deposit deleted successfully.');
-    } catch (e) {
-      if (!context.mounted) return;
-      _showMessage(
-        context,
-        'Could not delete fixed deposit: $e',
-        isError: true,
-      );
-    }
-  }
-
-  void _showMessage(
-    BuildContext context,
-    String message, {
-    bool isError = false,
-  }) {
-    final colors = Theme.of(context).colorScheme;
-
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(message),
-          backgroundColor: isError ? colors.error : null,
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-  }
-
-  String _money(int paise) {
-    return '₹${(paise / 100).toStringAsFixed(2)}';
-  }
+  Future<void> _deleteDeposit(FixedDeposit deposit) =>
+      removeFixedDeposit(context, ref, deposit);
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-
+  Widget build(BuildContext context) {
     final depositsAsync = ref.watch(fixedDepositsProvider);
     final banksAsync = ref.watch(banksProvider);
     final usersAsync = ref.watch(usersProvider);
 
-    if (depositsAsync.isLoading ||
-        banksAsync.isLoading ||
-        usersAsync.isLoading) {
-      return const Center(child: CircularProgressIndicator());
+    final deposits = depositsAsync.value;
+    final banks = banksAsync.value;
+    final users = usersAsync.value;
+
+    return PageBody(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          PageHeaderBar(
+            description: FixedDepositStrings.pageDescription,
+            action: FilledButton.icon(
+              onPressed: () => _showDepositDialog(),
+              icon: const Icon(Icons.add, size: 18),
+              label: const Text(FixedDepositStrings.addButton),
+            ),
+          ),
+          Expanded(
+            child: _buildBody(deposits, banks, users),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBody(
+    List<FixedDeposit>? deposits,
+    List<Bank>? banks,
+    List<AppUser>? users,
+  ) {
+    if (deposits == null || banks == null || users == null) {
+      final failed = ref.watch(fixedDepositsProvider).hasError ||
+          ref.watch(banksProvider).hasError ||
+          ref.watch(usersProvider).hasError;
+
+      if (failed) {
+        return ErrorStateView(
+          title: FixedDepositStrings.loadFailed,
+          onRetry: () {
+            ref.invalidate(fixedDepositsProvider);
+            ref.invalidate(banksProvider);
+            ref.invalidate(usersProvider);
+          },
+        );
+      }
+
+      return const LoadingStateView();
     }
 
-    if (depositsAsync.hasError ||
-        banksAsync.hasError ||
-        usersAsync.hasError) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.error_outline_rounded,
-              size: 36,
-              color: colors.error,
-            ),
-            const SizedBox(height: 12),
-            const Text('Unable to load fixed deposits.'),
-            const SizedBox(height: 12),
-            OutlinedButton(
-              onPressed: () {
-                ref.invalidate(fixedDepositsProvider);
-                ref.invalidate(banksProvider);
-                ref.invalidate(usersProvider);
-              },
-              child: const Text('Retry'),
-            ),
-          ],
-        ),
+    if (deposits.isEmpty) {
+      return EmptyState(
+        icon: Icons.account_balance_outlined,
+        title: FixedDepositStrings.emptyTitle,
+        message: FixedDepositStrings.emptyMessage,
+        actionLabel: FixedDepositStrings.addButton,
+        onAction: () => _showDepositDialog(),
       );
     }
-
-    final deposits = depositsAsync.value ?? <FixedDeposit>[];
-    final banks = banksAsync.value ?? <Bank>[];
-    final users = usersAsync.value ?? <AppUser>[];
 
     final bankMap = {
       for (final bank in banks)
         if (bank.id != null) bank.id!: bank,
     };
 
-    final userMap = {
-      for (final user in users) user.id: user,
-    };
+    final userMap = {for (final user in users) user.id: user};
 
-    final activeCount = deposits
-        .where((d) => d.status == FixedDepositStatus.active)
-        .length;
-    final maturedCount = deposits
-        .where((d) => d.status == FixedDepositStatus.matured)
-        .length;
+    final activeCount = deposits.where((d) => d.isActive).length;
+
+    final visible = _sort.apply(
+      _showInactive
+          ? deposits
+          : deposits.where((d) => d.isActive).toList(),
+      _sortOptions,
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Fixed Deposits',
-                    style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '$activeCount active  •  $maturedCount matured  •  '
-                    '${deposits.length} total',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            FilledButton.icon(
-              onPressed: () => _showDepositDialog(context, ref),
-              icon: const Icon(Icons.add, size: 18),
-              label: const Text('Add FD'),
-            ),
-          ],
+        ListToolbar<FixedDeposit>(
+          summary: DepositStrings.summary(
+            visible.length,
+            activeCount,
+            deposits.length,
+          ),
+          sortOptions: _sortOptions,
+          sortState: _sort,
+          onSortChanged: (state) => setState(() => _sort = state),
+          filterLabel: DepositStrings.showInactive,
+          filterValue: _showInactive,
+          onFilterChanged: (value) => setState(() => _showInactive = value),
         ),
-        const SizedBox(height: 20),
         Expanded(
-          child: deposits.isEmpty
-              ? _EmptyDepositsState(
-                  onAdd: () => _showDepositDialog(context, ref),
+          child: visible.isEmpty
+              ? EmptyState(
+                  icon: Icons.filter_alt_off_outlined,
+                  title: CommonStrings.nothingMatchesFilter,
+                  message: DepositStrings.allHidden(
+                    activeCount,
+                    DepositStrings.showInactive,
+                  ),
                 )
               : ListView.separated(
-                  itemCount: deposits.length,
+                  padding: EdgeInsets.zero,
+                  itemCount: visible.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 10),
                   itemBuilder: (context, index) {
-                    final deposit = deposits[index];
+                    final deposit = visible[index];
 
                     return _FixedDepositCard(
+                      key: ValueKey(deposit.id),
                       deposit: deposit,
                       bank: bankMap[deposit.bankId],
-                      holders: userMap,
-                      money: _money,
-                      onEdit: () => _showDepositDialog(
-                        context,
-                        ref,
-                        deposit: deposit,
-                      ),
-                      onDelete: () => _deleteDeposit(
-                        context,
-                        ref,
-                        deposit,
-                      ),
+                      users: userMap,
+                      onEdit: () => _showDepositDialog(deposit: deposit),
+                      onDelete: () => _deleteDeposit(deposit),
+                      onStatusChanged: (status) =>
+                          _changeStatus(deposit, status),
                     );
                   },
                 ),
@@ -279,267 +204,132 @@ class FixedDepositsPage extends ConsumerWidget {
   }
 }
 
-class _FixedDepositCard extends StatelessWidget {
+class _FixedDepositCard extends ConsumerWidget {
   final FixedDeposit deposit;
   final Bank? bank;
-  final Map<int, AppUser> holders;
-  final String Function(int) money;
+  final Map<int, AppUser> users;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
+  final ValueChanged<FixedDepositStatus> onStatusChanged;
 
   const _FixedDepositCard({
+    super.key,
     required this.deposit,
     required this.bank,
-    required this.holders,
-    required this.money,
+    required this.users,
     required this.onEdit,
     required this.onDelete,
+    required this.onStatusChanged,
   });
 
+  StatusTone get _tone => switch (deposit.status) {
+        FixedDepositStatus.active => StatusTone.active,
+        FixedDepositStatus.matured => StatusTone.complete,
+        FixedDepositStatus.prematurelyClosed => StatusTone.closed,
+      };
+
   @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
+  Widget build(BuildContext context, WidgetRef ref) {
+    final holderIds =
+        ref.watch(fixedDepositHolderIdsProvider(deposit.id!)).value ??
+            const <int>[];
 
-    final borderColor = theme.brightness == Brightness.dark
-        ? const Color(0xFF343A40)
-        : const Color(0xFFE8EAEC);
-
-    final status = deposit.status.databaseValue;
-    final holderNames = holders.values
-        .where((user) => false)
-        .map((user) => user.name)
+    final holderNames = holderIds
+        .map((id) => users[id]?.name)
+        .whereType<String>()
         .toList();
 
-    return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: colors.surface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: borderColor),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-              color: colors.secondaryContainer,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Icon(
-              Icons.account_balance_outlined,
-              color: colors.primary,
-              size: 22,
-            ),
-          ),
-          const SizedBox(width: 16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        deposit.fdName,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    _StatusLabel(status: status),
-                  ],
-                ),
-                const SizedBox(height: 5),
-                Text(
-                  '${bank?.shortName ?? 'Unknown bank'}'
-                  '${bank?.branchName.isNotEmpty == true ? ' • ${bank!.branchName}' : ''}',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: colors.onSurfaceVariant,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 20,
-                  runSpacing: 6,
-                  children: [
-                    _InfoItem(
-                      label: 'Principal',
-                      value: money(deposit.principalAmount),
-                    ),
-                    _InfoItem(
-                      label: 'Maturity value',
-                      value: money(deposit.maturityAmount),
-                    ),
-                    _InfoItem(
-                      label: 'Interest',
-                      value: '${deposit.interestRate.toStringAsFixed(2)}%',
-                    ),
-                    _InfoItem(
-                      label: 'Maturity date',
-                      value: _formatDate(deposit.maturityDate),
-                    ),
-                  ],
-                ),
-                if (deposit.fdNumber?.isNotEmpty == true) ...[
-                  const SizedBox(height: 7),
-                  Text(
-                    'FD No. ${deposit.fdNumber}',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          const SizedBox(width: 12),
-          PopupMenuButton<String>(
-            tooltip: 'More actions',
-            onSelected: (value) {
-              if (value == 'edit') onEdit();
-              if (value == 'delete') onDelete();
-            },
-            itemBuilder: (_) => const [
-              PopupMenuItem(
-                value: 'edit',
-                child: ListTile(
-                  dense: true,
-                  leading: Icon(Icons.edit_outlined),
-                  title: Text('Edit'),
-                ),
-              ),
-              PopupMenuItem(
-                value: 'delete',
-                child: ListTile(
-                  dense: true,
-                  leading: Icon(Icons.delete_outline),
-                  title: Text('Delete'),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
+    final isOverdue = deposit.isActive &&
+        DateTimeService.isBeforeToday(deposit.maturityDate);
 
-  static String _formatDate(DateTime date) {
-    return '${date.day.toString().padLeft(2, '0')}/'
-        '${date.month.toString().padLeft(2, '0')}/'
-        '${date.year}';
-  }
-}
+    final footnote = CommonStrings.joinDetails([
+      if (holderNames.isNotEmpty)
+        DepositStrings.holders(holderNames.join(', ')),
+      if (deposit.fdNumber?.isNotEmpty == true)
+        FixedDepositStrings.numberFootnote(deposit.fdNumber!),
+    ]);
 
-class _InfoItem extends StatelessWidget {
-  final String label;
-  final String value;
-
-  const _InfoItem({
-    required this.label,
-    required this.value,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: 11,
-            color: colors.onSurfaceVariant,
-          ),
+    return RecordCard(
+      icon: Icons.account_balance_outlined,
+      title: deposit.fdName,
+      subtitle: bank == null
+          ? DepositStrings.unknownBank
+          : CommonStrings.joinDetails([
+              bank!.shortName,
+              bank!.branchName,
+            ]),
+      badge: StatusBadge(label: deposit.status.label, tone: _tone),
+      fields: [
+        InfoField(
+          label: DepositStrings.fieldPrincipal,
+          value: Money.format(deposit.principalAmount),
         ),
-        const SizedBox(height: 2),
-        Text(
-          value,
-          style: const TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-          ),
+        InfoField(
+          label: DepositStrings.fieldMaturityValue,
+          value: Money.format(deposit.maturityAmount),
+          emphasised: true,
+        ),
+        InfoField(
+          label: DepositStrings.fieldInterest,
+          value: '${deposit.interestRate.toStringAsFixed(2)}%',
+        ),
+        InfoField(
+          label: DepositStrings.fieldMatures,
+          value: DateTimeService.formatLong(deposit.maturityDate),
         ),
       ],
-    );
-  }
-}
-
-class _StatusLabel extends StatelessWidget {
-  final String status;
-
-  const _StatusLabel({required this.status});
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: colors.secondaryContainer,
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Text(
-        status,
-        style: TextStyle(
-          fontSize: 10,
-          color: colors.onSecondaryContainer,
-          fontWeight: FontWeight.w600,
-        ),
-      ),
-    );
-  }
-}
-
-class _EmptyDepositsState extends StatelessWidget {
-  final VoidCallback onAdd;
-
-  const _EmptyDepositsState({required this.onAdd});
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            Icons.account_balance_outlined,
-            size: 42,
-            color: colors.onSurfaceVariant,
-          ),
-          const SizedBox(height: 12),
-          const Text(
-            'No fixed deposits yet',
-            style: TextStyle(fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 5),
-          Text(
-            'Add your first fixed deposit to get started.',
-            style: TextStyle(
-              fontSize: 12,
-              color: colors.onSurfaceVariant,
+      footnote: footnote.isEmpty ? null : footnote,
+      warning: isOverdue ? DepositStrings.overdueWarning : null,
+      actions: [
+        RecordActionsMenu(
+          actions: [
+            const RecordAction(
+              value: 'edit',
+              label: CommonStrings.edit,
+              icon: Icons.edit_outlined,
             ),
-          ),
-          const SizedBox(height: 16),
-          FilledButton.icon(
-            onPressed: onAdd,
-            icon: const Icon(Icons.add, size: 18),
-            label: const Text('Add Fixed Deposit'),
-          ),
-        ],
-      ),
+            if (!deposit.isMatured)
+              const RecordAction(
+                value: 'matured',
+                label: DepositStrings.markMatured,
+                icon: Icons.task_alt_rounded,
+              ),
+            if (deposit.isActive)
+              const RecordAction(
+                value: 'closed',
+                label: DepositStrings.markPrematurelyClosed,
+                icon: Icons.lock_clock_outlined,
+              ),
+            if (!deposit.isActive)
+              const RecordAction(
+                value: 'active',
+                label: DepositStrings.reopenActive,
+                icon: Icons.restart_alt_rounded,
+              ),
+            const RecordAction(
+              value: 'delete',
+              label: CommonStrings.delete,
+              icon: Icons.delete_outline,
+              isDestructive: true,
+              separatorBefore: true,
+            ),
+          ],
+          onSelected: (value) {
+            switch (value) {
+              case 'edit':
+                onEdit();
+              case 'matured':
+                onStatusChanged(FixedDepositStatus.matured);
+              case 'closed':
+                onStatusChanged(FixedDepositStatus.prematurelyClosed);
+              case 'active':
+                onStatusChanged(FixedDepositStatus.active);
+              case 'delete':
+                onDelete();
+            }
+          },
+        ),
+      ],
     );
   }
 }

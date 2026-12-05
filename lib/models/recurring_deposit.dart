@@ -1,13 +1,16 @@
 
+import '../app/services/date_time_service.dart';
+
 enum RecurringDepositStatus {
-  active('Active'),
-  matured('Matured'),
-  closed('Closed'),
-  prematurelyClosed('Prematurely Closed');
+  active('Active', 'Active'),
+  matured('Matured', 'Matured'),
+  closed('Closed', 'Closed'),
+  prematurelyClosed('Prematurely Closed', 'Prematurely closed');
 
   final String databaseValue;
+  final String label;
 
-  const RecurringDepositStatus(this.databaseValue);
+  const RecurringDepositStatus(this.databaseValue, this.label);
 
   static RecurringDepositStatus fromDatabase(String value) {
     return RecurringDepositStatus.values.firstWhere(
@@ -18,12 +21,13 @@ enum RecurringDepositStatus {
 }
 
 enum RDInstallmentStatus {
-  pending('Pending'),
-  paid('Paid');
+  pending('Pending', 'Pending'),
+  paid('Paid', 'Paid');
 
   final String databaseValue;
+  final String label;
 
-  const RDInstallmentStatus(this.databaseValue);
+  const RDInstallmentStatus(this.databaseValue, this.label);
 
   static RDInstallmentStatus fromDatabase(String value) {
     return RDInstallmentStatus.values.firstWhere(
@@ -88,8 +92,8 @@ class RecurringDeposit {
       rdNumber: map['rd_number'] as String?,
       monthlyInstallment: map['monthly_installment'] as int,
       interestRate: (map['interest_rate'] as num).toDouble(),
-      startDate: DateTime.parse(map['start_date'] as String),
-      maturityDate: DateTime.parse(map['maturity_date'] as String),
+      startDate: DateTimeService.require(map['start_date'] as String),
+      maturityDate: DateTimeService.require(map['maturity_date'] as String),
       maturityAmount: map['maturity_amount'] as int,
       installmentDay: map['installment_day'] as int?,
       linkedSavingsAccountId:
@@ -111,8 +115,8 @@ class RecurringDeposit {
       'rd_number': rdNumber,
       'monthly_installment': monthlyInstallment,
       'interest_rate': interestRate,
-      'start_date': startDate.toIso8601String(),
-      'maturity_date': maturityDate.toIso8601String(),
+      'start_date': DateTimeService.store(startDate),
+      'maturity_date': DateTimeService.store(maturityDate),
       'maturity_amount': maturityAmount,
       'installment_day': installmentDay,
       'linked_savings_account_id': linkedSavingsAccountId,
@@ -180,11 +184,7 @@ class RDInstallment {
   bool get isMissed {
     if (isPaid) return false;
 
-    final today = DateTime.now();
-    final currentDate = DateTime(today.year, today.month, today.day);
-    final due = DateTime(dueDate.year, dueDate.month, dueDate.day);
-
-    return due.isBefore(currentDate);
+    return DateTimeService.isBeforeToday(dueDate);
   }
 
   factory RDInstallment.fromMap(Map<String, dynamic> map) {
@@ -192,11 +192,9 @@ class RDInstallment {
       id: map['id'] as int?,
       rdId: map['rd_id'] as int,
       installmentMonth: map['installment_month'] as String,
-      dueDate: DateTime.parse(map['due_date'] as String),
+      dueDate: DateTimeService.require(map['due_date'] as String),
       amountDue: map['amount_due'] as int,
-      paidDate: map['paid_date'] != null
-          ? DateTime.parse(map['paid_date'] as String)
-          : null,
+      paidDate: DateTimeService.parse(map['paid_date'] as String?),
       status: RDInstallmentStatus.fromDatabase(
         map['status'] as String,
       ),
@@ -210,10 +208,10 @@ class RDInstallment {
     return {
       'rd_id': rdId,
       'installment_month': installmentMonth,
-      'due_date': dueDate.toIso8601String(),
+      'due_date': DateTimeService.store(dueDate),
       'amount_due': amountDue,
       'amount_paid': isPaid ? amountDue : 0,
-      'paid_date': paidDate?.toIso8601String(),
+      'paid_date': DateTimeService.storeNullable(paidDate),
       'status': status.databaseValue,
       'notes': notes,
       'created_at': createdAt,

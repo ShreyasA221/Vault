@@ -1,309 +1,174 @@
-
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
 
-import 'package:vault/models/fixed_deposit.dart';
-import 'package:vault/models/recurring_deposit.dart';
-import 'package:vault/data/providers/fixed_deposits_provider.dart';
-import 'package:vault/data/providers/recurring_deposits_provider.dart';
+import '../../app/services/date_time_service.dart';
+import '../../constants/app_strings.dart';
+import '../../shared/app_card.dart';
+import '../../shared/money.dart';
+import '../../shared/page_layout.dart';
+import '../../shared/proportion_bar.dart';
+import '../../shared/state_views.dart';
+import '../../shared/status_badge.dart';
+import '../../shared/summary_card.dart';
+import '../portfolio/portfolio_data.dart';
+import 'breakdown_panel.dart';
+import 'dashboard_summary.dart';
 
-import 'summary_card.dart';
+/// Below this width the two breakdown panels stack instead of sitting
+/// side by side.
+const double _twoColumnBreakpoint = 1120;
 
 class DashboardPage extends ConsumerWidget {
   const DashboardPage({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final fixedDepositsAsync = ref.watch(fixedDepositsProvider);
-    final recurringDepositsAsync = ref.watch(recurringDepositsProvider);
+    final summaryAsync = ref.watch(dashboardSummaryProvider);
 
-    return fixedDepositsAsync.when(
-      loading: () => const _DashboardLoading(),
-      error: (error, stack) => _DashboardError(
-        message: 'Unable to load fixed deposits: $error',
-      ),
-      data: (fixedDeposits) {
-        return recurringDepositsAsync.when(
-          loading: () => const _DashboardLoading(),
-          error: (error, stack) => _DashboardError(
-            message: 'Unable to load recurring deposits: $error',
-          ),
-          data: (recurringDeposits) {
-            return _DashboardContent(
-              fixedDeposits: fixedDeposits,
-              recurringDeposits: recurringDeposits,
-            );
-          },
-        );
-      },
+    return AsyncListView<DashboardSummary>(
+      value: summaryAsync,
+      errorTitle: DashboardStrings.loadFailed,
+      onRetry: () => ref.invalidate(dashboardSummaryProvider),
+      builder: (summary) => _DashboardContent(summary: summary),
     );
   }
 }
 
 class _DashboardContent extends StatelessWidget {
-  final List<FixedDeposit> fixedDeposits;
-  final List<RecurringDeposit> recurringDeposits;
+  final DashboardSummary summary;
 
-  const _DashboardContent({
-    required this.fixedDeposits,
-    required this.recurringDeposits,
-  });
-
-  String _currency(int paise) {
-    return NumberFormat.currency(
-      locale: 'en_IN',
-      symbol: '₹ ',
-      decimalDigits: 2,
-    ).format(paise / 100);
-  }
+  const _DashboardContent({required this.summary});
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
+    final colors = Theme.of(context).colorScheme;
+    final isWide = MediaQuery.sizeOf(context).width >= _twoColumnBreakpoint;
 
-    final borderColor = theme.brightness == Brightness.dark
-        ? const Color(0xFF343A40)
-        : const Color(0xFFE8EAEC);
-
-    final activeFDs = fixedDeposits
-        .where((deposit) => deposit.status == FixedDepositStatus.active)
-        .toList();
-
-    final activeRDs = recurringDeposits
-        .where((deposit) => deposit.status == RecurringDepositStatus.active)
-        .toList();
-
-    final fdPrincipal = activeFDs.fold<int>(
-      0,
-      (total, deposit) => total + deposit.principalAmount,
+    final byPerson = BreakdownPanel(
+      title: BreakdownStrings.byPerson,
+      description: BreakdownStrings.byPersonHint,
+      rows: summary.byPerson,
+      savingsLabel: BreakdownStrings.savings,
+      fixedLabel: BreakdownStrings.fixedDeposits,
+      recurringLabel: BreakdownStrings.recurringDeposits,
+      emptyMessage: BreakdownStrings.nothingYet,
+      opens: PortfolioSide.people,
     );
 
-    final fdMaturity = activeFDs.fold<int>(
-      0,
-      (total, deposit) => total + deposit.maturityAmount,
-    );
-
-    final fdExpectedInterest = fdMaturity - fdPrincipal;
-
-    final rdMonthlyCommitment = activeRDs.fold<int>(
-      0,
-      (total, deposit) => total + deposit.monthlyInstallment,
-    );
-
-    final rdMaturity = activeRDs.fold<int>(
-      0,
-      (total, deposit) => total + deposit.maturityAmount,
-    );
-
-    final maturedFDs = fixedDeposits
-        .where((deposit) => deposit.status == FixedDepositStatus.matured)
-        .length;
-
-    final maturedRDs = recurringDeposits
-        .where((deposit) => deposit.status == RecurringDepositStatus.matured)
-        .length;
-
-    final today = DateUtils.dateOnly(DateTime.now());
-    final thirtyDaysLater = today.add(const Duration(days: 30));
-
-    final upcomingMaturities = <_MaturityItem>[
-      ...activeFDs
-          .where((deposit) {
-            final date = DateUtils.dateOnly(deposit.maturityDate);
-            return !date.isBefore(today) &&
-                !date.isAfter(thirtyDaysLater);
-          })
-          .map(
-            (deposit) => _MaturityItem(
-              name: deposit.fdName,
-              type: 'FD',
-              maturityDate: deposit.maturityDate,
-              amount: deposit.maturityAmount,
-            ),
-          ),
-      ...activeRDs
-          .where((deposit) {
-            final date = DateUtils.dateOnly(deposit.maturityDate);
-            return !date.isBefore(today) &&
-                !date.isAfter(thirtyDaysLater);
-          })
-          .map(
-            (deposit) => _MaturityItem(
-              name: deposit.rdName,
-              type: 'RD',
-              maturityDate: deposit.maturityDate,
-              amount: deposit.maturityAmount,
-            ),
-          ),
-    ];
-
-    upcomingMaturities.sort(
-      (a, b) => a.maturityDate.compareTo(b.maturityDate),
+    final byBank = BreakdownPanel(
+      title: BreakdownStrings.byBank,
+      description: BreakdownStrings.byBankHint,
+      rows: summary.byBank,
+      savingsLabel: BreakdownStrings.savings,
+      fixedLabel: BreakdownStrings.fixedDeposits,
+      recurringLabel: BreakdownStrings.recurringDeposits,
+      emptyMessage: BreakdownStrings.nothingYet,
+      opens: PortfolioSide.banks,
     );
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(32),
+      padding: const EdgeInsets.fromLTRB(32, 24, 32, 32),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
-            'Good evening',
-            style: TextStyle(
-              fontSize: 25,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: 6),
           Text(
-            'Here is your family investment portfolio overview.',
-            style: TextStyle(
-              fontSize: 13,
-              color: colors.onSurfaceVariant,
-            ),
+            DashboardStrings.intro,
+            style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
           ),
 
-          const SizedBox(height: 30),
+          const SizedBox(height: 20),
+
+          _TotalWorthCard(summary: summary),
+
+          if (summary.overdueDeposits > 0) ...[
+            const SizedBox(height: 16),
+            _Notice(
+              message: DashboardStrings.overdueBanner(
+                summary.overdueDeposits,
+              ),
+              isError: true,
+            ),
+          ],
+
+          const SizedBox(height: 28),
 
           Wrap(
-            spacing: 18,
-            runSpacing: 18,
+            spacing: 16,
+            runSpacing: 16,
             children: [
               SummaryCard(
-                title: 'Total FD Principal',
-                value: _currency(fdPrincipal),
-                subtitle: 'Across active fixed deposits',
-                icon: Icons.account_balance_wallet_outlined,
-              ),
-              SummaryCard(
-                title: 'Expected FD Maturity',
-                value: _currency(fdMaturity),
-                subtitle: 'Principal + estimated interest',
-                icon: Icons.trending_up_rounded,
-              ),
-              SummaryCard(
-                title: 'Expected FD Interest',
-                value: _currency(fdExpectedInterest),
-                subtitle: 'Estimated interest on active FDs',
-                icon: Icons.currency_rupee_rounded,
-              ),
-              SummaryCard(
-                title: 'Active FDs',
-                value: activeFDs.length.toString(),
-                subtitle: 'Currently active fixed deposits',
-                icon: Icons.receipt_long_outlined,
-              ),
-              SummaryCard(
-                title: 'Monthly RD Commitment',
-                value: _currency(rdMonthlyCommitment),
-                subtitle: 'Total monthly installments',
+                title: DashboardStrings.monthlyRdCommitment,
+                value: Money.format(summary.monthlyCommitment),
+                subtitle: DashboardStrings.monthlyRdCommitmentHint,
                 icon: Icons.calendar_month_outlined,
               ),
               SummaryCard(
-                title: 'Expected RD Maturity',
-                value: _currency(rdMaturity),
-                subtitle: 'Across active recurring deposits',
-                icon: Icons.savings_outlined,
+                title: DashboardStrings.activeRecords,
+                value: '${summary.activeFixedDeposits + summary.activeRecurringDeposits}',
+                subtitle: DashboardStrings.activeBreakdown(
+                  summary.activeFixedDeposits,
+                  summary.activeRecurringDeposits,
+                ),
+                icon: Icons.receipt_long_outlined,
               ),
               SummaryCard(
-                title: 'Active RDs',
-                value: activeRDs.length.toString(),
-                subtitle: 'Currently active recurring deposits',
-                icon: Icons.account_balance_outlined,
-              ),
-              SummaryCard(
-                title: 'Upcoming Maturities',
-                value: upcomingMaturities.length.toString(),
-                subtitle: 'FDs and RDs within 30 days',
-                icon: Icons.event_outlined,
-              ),
-              SummaryCard(
-                title: 'Matured Deposits',
-                value: (maturedFDs + maturedRDs).toString(),
-                subtitle: '$maturedFDs FDs • $maturedRDs RDs',
+                title: DashboardStrings.maturedDeposits,
+                value: '${summary.maturedDeposits}',
+                subtitle: DashboardStrings.maturedHint,
                 icon: Icons.task_alt_rounded,
               ),
             ],
           ),
 
-          const SizedBox(height: 36),
+          const SizedBox(height: 28),
 
-          const Text(
-            'Upcoming maturities',
-            style: TextStyle(
-              fontSize: 17,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
+          if (isWide)
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(child: byPerson),
+                  const SizedBox(width: 16),
+                  Expanded(child: byBank),
+                ],
+              ),
+            )
+          else ...[
+            byPerson,
+            const SizedBox(height: 16),
+            byBank,
+          ],
 
-          const SizedBox(height: 6),
+          const SizedBox(height: 28),
 
-          Text(
-            'Deposits maturing within the next 30 days',
-            style: TextStyle(
-              fontSize: 12,
-              color: colors.onSurfaceVariant,
-            ),
+          SectionHeading(
+            title: DashboardStrings.upcomingMaturities,
+            description: DashboardStrings.upcomingWindow(maturityWindowDays),
           ),
 
           const SizedBox(height: 14),
 
-          Container(
-            width: double.infinity,
-            decoration: BoxDecoration(
-              color: colors.surface,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: borderColor),
-            ),
-            child: upcomingMaturities.isEmpty
-                ? Padding(
-                    padding: const EdgeInsets.all(32),
-                    child: Column(
-                      children: [
-                        Icon(
-                          Icons.event_available_outlined,
-                          size: 38,
-                          color: colors.onSurfaceVariant,
-                        ),
-                        const SizedBox(height: 12),
-                        const Text(
-                          'No upcoming maturities',
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          fixedDeposits.isEmpty && recurringDeposits.isEmpty
-                              ? 'Your deposits will appear here once added.'
-                              : 'There are no deposits maturing in the next 30 days.',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: colors.onSurfaceVariant,
-                          ),
-                          textAlign: TextAlign.center,
-                        ),
-                      ],
-                    ),
+          AppCard(
+            padding: EdgeInsets.zero,
+            child: summary.upcoming.isEmpty
+                ? EmptyState(
+                    icon: Icons.event_available_outlined,
+                    title: DashboardStrings.noUpcomingMaturities,
+                    message: summary.hasAnything
+                        ? DashboardStrings.nothingMaturingIn(
+                            maturityWindowDays,
+                          )
+                        : DashboardStrings.noDepositsYet,
+                    expand: false,
                   )
-                : ListView.separated(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    itemCount: upcomingMaturities.length,
-                    separatorBuilder: (_, _) => Divider(
-                      height: 1,
-                      color: borderColor,
-                    ),
-                    itemBuilder: (context, index) {
-                      final item = upcomingMaturities[index];
-
-                      return _MaturityRow(
-                        item: item,
-                        currency: _currency,
-                      );
-                    },
+                : Column(
+                    children: [
+                      for (var i = 0; i < summary.upcoming.length; i++) ...[
+                        if (i > 0)
+                          Divider(height: 1, color: colors.outlineVariant),
+                        _MaturityRow(item: summary.upcoming[i]),
+                      ],
+                    ],
                   ),
           ),
         ],
@@ -312,74 +177,165 @@ class _DashboardContent extends StatelessWidget {
   }
 }
 
-class _MaturityItem {
-  final String name;
-  final String type;
-  final DateTime maturityDate;
-  final int amount;
+/// The headline figure, with the three legs it is made of.
+class _TotalWorthCard extends StatelessWidget {
+  final DashboardSummary summary;
 
-  const _MaturityItem({
-    required this.name,
-    required this.type,
-    required this.maturityDate,
-    required this.amount,
-  });
-}
-
-class _MaturityRow extends StatelessWidget {
-  final _MaturityItem item;
-  final String Function(int) currency;
-
-  const _MaturityRow({
-    required this.item,
-    required this.currency,
-  });
+  const _TotalWorthCard({required this.summary});
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
 
-    final daysRemaining = DateUtils.dateOnly(item.maturityDate)
-        .difference(DateUtils.dateOnly(DateTime.now()))
-        .inDays;
+    final segments = [
+      BarSegment(
+        value: summary.savingsTotal,
+        color: BreakdownPalette.savings(colors),
+        label: BreakdownStrings.savings,
+      ),
+      BarSegment(
+        value: summary.fixedDepositTotal,
+        color: BreakdownPalette.fixedDeposits(colors),
+        label: BreakdownStrings.fixedDeposits,
+      ),
+      BarSegment(
+        value: summary.recurringDepositTotal,
+        color: BreakdownPalette.recurringDeposits(colors),
+        label: BreakdownStrings.recurringDeposits,
+      ),
+    ];
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: 20,
-        vertical: 15,
+    return AppCard(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            BreakdownStrings.totalWorth.toUpperCase(),
+            style: TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.9,
+              color: colors.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            Money.format(summary.totalWorth),
+            style: const TextStyle(
+              fontSize: 36,
+              fontWeight: FontWeight.w700,
+              height: 1.1,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            BreakdownStrings.totalWorthHint,
+            style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
+          ),
+          const SizedBox(height: 20),
+          ProportionBar(segments: segments, height: 10),
+          const SizedBox(height: 14),
+          BarLegend(segments: segments, formatValue: Money.format),
+          if (summary.isIncomplete) ...[
+            const SizedBox(height: 18),
+            _Notice(
+              message: BreakdownStrings.missingBalances(
+                summary.accountsWithoutBalance,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// An inline note, in the error colour when something needs attention.
+class _Notice extends StatelessWidget {
+  final String message;
+  final bool isError;
+
+  const _Notice({required this.message, this.isError = false});
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final tone = isError ? colors.error : colors.onSurfaceVariant;
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: isError
+            ? colors.error.withValues(alpha: 0.07)
+            : colors.surfaceContainerHighest.withValues(alpha: 0.5),
+        borderRadius: BorderRadius.circular(8),
       ),
       child: Row(
         children: [
-          Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: colors.secondaryContainer,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Icon(
-              Icons.account_balance_outlined,
-              color: colors.primary,
-              size: 20,
+          Icon(Icons.info_outline_rounded, size: 17, color: tone),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              message,
+              style: TextStyle(fontSize: 12, color: tone),
             ),
           ),
+        ],
+      ),
+    );
+  }
+}
 
+class _MaturityRow extends StatelessWidget {
+  final MaturityItem item;
+
+  const _MaturityRow({required this.item});
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final daysRemaining = DateTimeService.daysFromToday(item.maturityDate);
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 15),
+      child: Row(
+        children: [
+          AppCardIcon(
+            icon: item.isFixedDeposit
+                ? Icons.account_balance_outlined
+                : Icons.calendar_month_outlined,
+            size: 40,
+          ),
           const SizedBox(width: 14),
-
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  item.name,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        item.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 9),
+                    StatusBadge(
+                      label: item.isFixedDeposit
+                          ? DashboardStrings.fdTag
+                          : DashboardStrings.rdTag,
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 5),
                 Text(
-                  '${item.type}  •  ${DateFormat('dd MMM yyyy').format(item.maturityDate)}',
+                  DateTimeService.formatLong(item.maturityDate),
                   style: TextStyle(
                     fontSize: 11,
                     color: colors.onSurfaceVariant,
@@ -388,12 +344,11 @@ class _MaturityRow extends StatelessWidget {
               ],
             ),
           ),
-
           Column(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Text(
-                currency(item.amount),
+                Money.format(item.amount),
                 style: const TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
@@ -402,64 +357,18 @@ class _MaturityRow extends StatelessWidget {
               const SizedBox(height: 5),
               Text(
                 daysRemaining == 0
-                    ? 'Matures today'
-                    : daysRemaining == 1
-                        ? 'Tomorrow'
-                        : 'In $daysRemaining days',
+                    ? DashboardStrings.maturesToday
+                    : DateTimeService.relativeToToday(item.maturityDate),
                 style: TextStyle(
                   fontSize: 11,
-                  color: colors.onSurfaceVariant,
+                  color: daysRemaining <= 7
+                      ? colors.error
+                      : colors.onSurfaceVariant,
                 ),
               ),
             ],
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _DashboardLoading extends StatelessWidget {
-  const _DashboardLoading();
-
-  @override
-  Widget build(BuildContext context) {
-    return const Center(
-      child: CircularProgressIndicator(),
-    );
-  }
-}
-
-class _DashboardError extends StatelessWidget {
-  final String message;
-
-  const _DashboardError({
-    required this.message,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.error_outline_rounded,
-              size: 36,
-              color: colors.error,
-            ),
-            const SizedBox(height: 12),
-            Text(
-              message,
-              textAlign: TextAlign.center,
-              style: TextStyle(color: colors.error),
-            ),
-          ],
-        ),
       ),
     );
   }

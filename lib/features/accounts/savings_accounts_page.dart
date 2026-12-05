@@ -1,613 +1,634 @@
-
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../data/providers/savings_accounts_provider.dart';
+import '../../app/services/date_time_service.dart';
+import '../../constants/app_strings.dart';
+import '../../data/providers/account_balances_provider.dart';
 import '../../data/providers/bank_provider.dart';
+import '../../data/providers/savings_accounts_provider.dart';
 import '../../data/providers/user_providers.dart';
-import '../../../../models/savings_account.dart';
-import '../../../../models/app_bank.dart';
-import '../../../../models/app_user.dart';
+import '../../models/account_balance.dart';
+import '../../models/app_bank.dart';
+import '../../models/app_user.dart';
+import '../../models/savings_account.dart';
+import '../../shared/feedback.dart';
+import '../../shared/info_field.dart';
+import '../../shared/list_toolbar.dart';
+import '../../shared/page_layout.dart';
+import '../../shared/record_editors.dart';
+import '../../shared/record_card.dart';
+import '../../shared/state_views.dart';
+import '../../shared/status_badge.dart';
+import '../../shared/money.dart';
+import 'balance_form.dart';
 
-import 'savings_accounts_form.dart';
+/// Built per frame because sorting by balance needs the recorded balances,
+/// which live outside the account itself.
+List<SortOption<SavingsAccount>> _sortOptionsFor(
+  Map<int, AccountBalance> balances,
+) {
+  int balanceOf(SavingsAccount account) =>
+      balances[account.id]?.balance ?? 0;
 
-class SavingsAccountsPage extends ConsumerWidget {
+  return [
+    SortOption(
+      label: SortStrings.name,
+      compare: (a, b) =>
+          a.accountName.toLowerCase().compareTo(b.accountName.toLowerCase()),
+    ),
+    SortOption(
+      label: BalanceStrings.balance,
+      compare: (a, b) => balanceOf(a).compareTo(balanceOf(b)),
+      defaultAscending: false,
+    ),
+    SortOption(
+      label: AccountStrings.accountType,
+      compare: (a, b) => a.accountType.label.compareTo(b.accountType.label),
+    ),
+    SortOption(
+      label: DepositStrings.interestRate,
+      compare: (a, b) => (a.interestRate ?? 0).compareTo(b.interestRate ?? 0),
+      defaultAscending: false,
+    ),
+    SortOption(
+      label: AccountStrings.openedOn,
+      compare: (a, b) => (a.openedOn ?? DateTime(1900))
+          .compareTo(b.openedOn ?? DateTime(1900)),
+      defaultAscending: false,
+    ),
+  ];
+}
+
+class SavingsAccountsPage extends ConsumerStatefulWidget {
   const SavingsAccountsPage({super.key});
 
-  Future<void> _showAccountDialog(
-    BuildContext context,
-    WidgetRef ref, {
-    SavingsAccount? account,
+  @override
+  ConsumerState<SavingsAccountsPage> createState() =>
+      _SavingsAccountsPageState();
+}
+
+class _SavingsAccountsPageState extends ConsumerState<SavingsAccountsPage> {
+  SortState<SavingsAccount> _sort = const SortState();
+  bool _showClosed = false;
+
+  Future<void> _showAccountDialog({SavingsAccount? account}) =>
+      editSavingsAccount(context, ref, account: account);
+
+  /// Records a balance, or edits [existing] when one is being corrected.
+  ///
+  /// Passing the entry matters: the dialog seeds its amount and month from
+  /// it, so editing March shows March's figure rather than the latest one.
+  Future<void> _recordBalance(
+    SavingsAccount account, {
+    AccountBalance? existing,
   }) async {
-    List<int> holderIds = [];
+    final seed =
+        existing ?? ref.read(accountBalancesProvider).value?[account.id];
 
-    if (account != null) {
-      holderIds = await ref
-          .read(savingsAccountsProvider.notifier)
-          .getAccountHolderIds(account.id!);
-
-      if (!context.mounted) return;
-    }
-
-    final result = await showDialog<SavingsAccountFormResult>(
+    final result = await showDialog<BalanceFormResult>(
       context: context,
-      builder: (_) => SavingsAccountFormDialog(
+      builder: (_) => BalanceFormDialog(
         account: account,
-        initialHolderIds: holderIds,
+        existing: seed,
+        isEditing: existing != null,
       ),
     );
 
-    if (result == null || !context.mounted) return;
+    if (result == null || !mounted) return;
 
     try {
-      final notifier = ref.read(savingsAccountsProvider.notifier);
+      await ref.read(accountBalancesProvider.notifier).recordBalance(
+            savingsAccountId: account.id!,
+            balance: result.balance,
+            month: result.month,
+            recordedDate: result.recordedDate,
+            notes: result.notes,
+          );
 
-      if (result.account.id == null) {
-        await notifier.addAccount(
-          result.account,
-          result.holderIds,
-        );
-      } else {
-        await notifier.updateAccount(
-          result.account,
-          result.holderIds,
-        );
-      }
+      if (!mounted) return;
 
-      if (!context.mounted) return;
-
-      _showMessage(
+      showAppMessage(
         context,
-        result.account.id == null
-            ? 'Savings account added successfully.'
-            : 'Savings account updated successfully.',
+        existing == null ? BalanceStrings.saved : BalanceStrings.updated,
       );
     } catch (e) {
-      if (!context.mounted) return;
+      if (!mounted) return;
 
-      _showMessage(
+      showAppMessage(
         context,
-        'Could not save savings account.',
+        BalanceStrings.saveFailed(e),
         isError: true,
       );
     }
   }
 
-  Future<void> _closeAccount(
-    BuildContext context,
-    WidgetRef ref,
-    SavingsAccount account,
-  ) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) {
-        return AlertDialog(
-          title: const Text('Close Account'),
-          content: Text(
-            'Are you sure you want to close '
-            '${account.accountName}?\n\n'
-            'Its balance history will be retained.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('Close Account'),
-            ),
-          ],
-        );
-      },
+  Future<void> _deleteBalance(AccountBalance entry) async {
+    final confirmed = await confirm(
+      context,
+      title: BalanceStrings.deleteTitle,
+      message: BalanceStrings.deleteMessage(
+        DateTimeService.formatLong(entry.monthStart),
+      ),
+      confirmLabel: CommonStrings.delete,
+      isDestructive: true,
     );
 
-    if (confirmed != true || !context.mounted) return;
+    if (!confirmed || !mounted) return;
 
     try {
       await ref
-          .read(savingsAccountsProvider.notifier)
-          .closeAccount(account.id!);
+          .read(accountBalancesProvider.notifier)
+          .deleteBalance(entry.id!);
 
-      if (!context.mounted) return;
+      if (!mounted) return;
 
-      _showMessage(context, 'Account closed successfully.');
+      showAppMessage(context, BalanceStrings.deleted);
     } catch (e) {
-      if (!context.mounted) return;
+      if (!mounted) return;
 
-      _showMessage(
+      showAppMessage(
         context,
-        'Could not close account.',
+        BalanceStrings.deleteFailed(e),
         isError: true,
       );
     }
   }
 
-  Future<void> _deleteAccount(
-    BuildContext context,
-    WidgetRef ref,
-    SavingsAccount account,
-  ) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) {
-        final colors = Theme.of(dialogContext).colorScheme;
+  Future<void> _closeAccount(SavingsAccount account) =>
+      closeSavingsAccount(context, ref, account);
 
-        return AlertDialog(
-          backgroundColor: colors.surface,
-          title: const Text('Delete Account'),
-          content: Text(
-            'Delete ${account.accountName} permanently?\n\n'
-            'This action cannot be undone.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: colors.error,
-                foregroundColor: colors.onError,
-              ),
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('Delete'),
-            ),
-          ],
-        );
-      },
-    );
-
-    if (confirmed != true || !context.mounted) return;
-
-    try {
-      await ref
-          .read(savingsAccountsProvider.notifier)
-          .deleteAccount(account.id!);
-
-      if (!context.mounted) return;
-
-      _showMessage(context, 'Account deleted successfully.');
-    } catch (e) {
-      if (!context.mounted) return;
-
-      _showMessage(
-        context,
-        'This account cannot be deleted because it has '
-        'financial history or linked deposits.',
-        isError: true,
-      );
-    }
-  }
-
-  void _showMessage(
-    BuildContext context,
-    String message, {
-    bool isError = false,
-  }) {
-    final colors = Theme.of(context).colorScheme;
-
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(message),
-          backgroundColor: isError ? colors.error : null,
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-  }
+  Future<void> _deleteAccount(SavingsAccount account) =>
+      deleteSavingsAccount(context, ref, account);
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
+  Widget build(BuildContext context) {
+    final accounts = ref.watch(savingsAccountsProvider).value;
+    final banks = ref.watch(banksProvider).value;
+    final users = ref.watch(usersProvider).value;
 
-    final accountsAsync = ref.watch(savingsAccountsProvider);
-    final banksAsync = ref.watch(banksProvider);
-    final usersAsync = ref.watch(usersProvider);
-
-    if (accountsAsync.isLoading ||
-        banksAsync.isLoading ||
-        usersAsync.isLoading) {
-      return const Center(
-        child: CircularProgressIndicator(),
-      );
-    }
-
-    if (accountsAsync.hasError ||
-        banksAsync.hasError ||
-        usersAsync.hasError) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.error_outline_rounded,
-              size: 36,
-              color: colors.error,
-            ),
-            const SizedBox(height: 12),
-            const Text('Unable to load savings accounts.'),
-            const SizedBox(height: 12),
-            OutlinedButton(
-              onPressed: () {
-                ref.invalidate(savingsAccountsProvider);
-                ref.invalidate(banksProvider);
-                ref.invalidate(usersProvider);
-              },
-              child: const Text('Retry'),
-            ),
-          ],
-        ),
-      );
-    }
-
-    final accounts = accountsAsync.value ?? <SavingsAccount>[];
-    final banks = banksAsync.value ?? <Bank>[];
-    final users = usersAsync.value ?? <AppUser>[];
-
-    final bankMap = {
-      for (final bank in banks) bank.id!: bank,
-    };
-
-    final userMap = {
-      for (final user in users) user.id: user,
-    };
-
-    final activeCount = accounts.where((a) => a.isActive).length;
-    final closedCount = accounts.length - activeCount;
-
-    return Padding(
-      padding: const EdgeInsets.all(32),
+    return PageBody(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Savings Accounts',
-                      style: TextStyle(
-                        fontSize: 23,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      '$activeCount active  •  $closedCount closed',
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: colors.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              FilledButton.icon(
-                onPressed: () => _showAccountDialog(context, ref),
-                icon: const Icon(Icons.add, size: 18),
-                label: const Text('Add Account'),
-              ),
-            ],
+          PageHeaderBar(
+            description: AccountStrings.pageDescription,
+            action: FilledButton.icon(
+              onPressed: () => _showAccountDialog(),
+              icon: const Icon(Icons.add, size: 18),
+              label: const Text(AccountStrings.addButton),
+            ),
           ),
-
-          const SizedBox(height: 28),
-
-          Expanded(
-            child: accounts.isEmpty
-                ? _EmptyAccountsState(
-                    onAdd: () => _showAccountDialog(context, ref),
-                  )
-                : ListView.separated(
-                    padding: EdgeInsets.zero,
-                    itemCount: accounts.length,
-                    separatorBuilder: (_, _) =>
-                        const SizedBox(height: 14),
-                    itemBuilder: (context, index) {
-                      final account = accounts[index];
-
-                      return _SavingsAccountCard(
-                        account: account,
-                        bank: bankMap[account.bankId],
-                        userMap: userMap,
-                        getHolderIds: () => ref
-                            .read(savingsAccountsProvider.notifier)
-                            .getAccountHolderIds(account.id!),
-                        onEdit: () => _showAccountDialog(
-                          context,
-                          ref,
-                          account: account,
-                        ),
-                        onClose: () => _closeAccount(
-                          context,
-                          ref,
-                          account,
-                        ),
-                        onDelete: () => _deleteAccount(
-                          context,
-                          ref,
-                          account,
-                        ),
-                      );
-                    },
-                  ),
-          ),
+          Expanded(child: _buildBody(accounts, banks, users)),
         ],
       ),
     );
   }
+
+  Widget _buildBody(
+    List<SavingsAccount>? accounts,
+    List<Bank>? banks,
+    List<AppUser>? users,
+  ) {
+    if (accounts == null || banks == null || users == null) {
+      final failed = ref.watch(savingsAccountsProvider).hasError ||
+          ref.watch(banksProvider).hasError ||
+          ref.watch(usersProvider).hasError;
+
+      if (failed) {
+        return ErrorStateView(
+          title: AccountStrings.loadFailed,
+          onRetry: () {
+            ref.invalidate(savingsAccountsProvider);
+            ref.invalidate(banksProvider);
+            ref.invalidate(usersProvider);
+          },
+        );
+      }
+
+      return const LoadingStateView();
+    }
+
+    if (accounts.isEmpty) {
+      return EmptyState(
+        icon: Icons.account_balance_wallet_outlined,
+        title: AccountStrings.emptyTitle,
+        message: AccountStrings.emptyMessage,
+        actionLabel: AccountStrings.addButton,
+        onAction: () => _showAccountDialog(),
+      );
+    }
+
+    final bankMap = {
+      for (final bank in banks)
+        if (bank.id != null) bank.id!: bank,
+    };
+
+    final userMap = {for (final user in users) user.id: user};
+
+    final activeCount = accounts.where((a) => a.isActive).length;
+
+    final balances =
+        ref.watch(accountBalancesProvider).value ?? const {};
+
+    final sortOptions = _sortOptionsFor(balances);
+
+    final visible = _sort.apply(
+      _showClosed ? accounts : accounts.where((a) => a.isActive).toList(),
+      sortOptions,
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ListToolbar<SavingsAccount>(
+          summary: DepositStrings.summary(
+            visible.length,
+            activeCount,
+            accounts.length,
+          ),
+          sortOptions: sortOptions,
+          sortState: _sort,
+          onSortChanged: (state) => setState(() => _sort = state),
+          filterLabel: AccountStrings.showClosed,
+          filterValue: _showClosed,
+          onFilterChanged: (value) => setState(() => _showClosed = value),
+        ),
+        Expanded(
+          child: visible.isEmpty
+              ? EmptyState(
+                  icon: Icons.filter_alt_off_outlined,
+                  title: CommonStrings.nothingMatchesFilter,
+                  message: DepositStrings.allHidden(
+                    activeCount,
+                    AccountStrings.showClosed,
+                  ),
+                )
+              : ListView.separated(
+                  padding: EdgeInsets.zero,
+                  itemCount: visible.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 10),
+                  itemBuilder: (context, index) {
+                    final account = visible[index];
+
+                    return _SavingsAccountCard(
+                      key: ValueKey(account.id),
+                      account: account,
+                      bank: bankMap[account.bankId],
+                      users: userMap,
+                      onRecordBalance: () => _recordBalance(account),
+                      onEditBalance: (entry) =>
+                          _recordBalance(account, existing: entry),
+                      onDeleteBalance: _deleteBalance,
+                      onEdit: () => _showAccountDialog(account: account),
+                      onClose: () => _closeAccount(account),
+                      onDelete: () => _deleteAccount(account),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
 }
 
-class _SavingsAccountCard extends StatelessWidget {
+class _SavingsAccountCard extends ConsumerStatefulWidget {
   final SavingsAccount account;
   final Bank? bank;
-  final Map<int, AppUser> userMap;
-  final Future<List<int>> Function() getHolderIds;
+  final Map<int, AppUser> users;
+  final VoidCallback onRecordBalance;
+  final ValueChanged<AccountBalance> onEditBalance;
+  final ValueChanged<AccountBalance> onDeleteBalance;
   final VoidCallback onEdit;
   final VoidCallback onClose;
   final VoidCallback onDelete;
 
   const _SavingsAccountCard({
+    super.key,
     required this.account,
     required this.bank,
-    required this.userMap,
-    required this.getHolderIds,
+    required this.users,
+    required this.onRecordBalance,
+    required this.onEditBalance,
+    required this.onDeleteBalance,
     required this.onEdit,
     required this.onClose,
     required this.onDelete,
   });
 
   @override
+  ConsumerState<_SavingsAccountCard> createState() =>
+      _SavingsAccountCardState();
+}
+
+class _SavingsAccountCardState extends ConsumerState<_SavingsAccountCard> {
+  /// The history drawer builds eagerly inside its tile, so the query is held
+  /// back until the drawer is actually opened. Otherwise every card on the
+  /// page would read its history on first paint.
+  bool _historyOpened = false;
+
+  @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
+    final account = widget.account;
+    final bank = widget.bank;
+    final users = widget.users;
 
-    final borderColor = theme.brightness == Brightness.dark
-        ? const Color(0xFF343A40)
-        : const Color(0xFFE8EAEC);
+    final holdersAsync =
+        ref.watch(savingsAccountHolderIdsProvider(account.id!));
 
-    final isActive = account.isActive;
+    final balance = ref.watch(accountBalancesProvider).value?[account.id];
 
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: 20,
-        vertical: 18,
+    final holderNames = (holdersAsync.value ?? const <int>[])
+        .map((id) => users[id]?.name)
+        .whereType<String>()
+        .toList();
+
+    final holderText = holdersAsync.isLoading
+        ? AccountStrings.loadingHolders
+        : holderNames.isEmpty
+            ? AccountStrings.noHolders
+            : DepositStrings.holders(holderNames.join(', '));
+
+    final footnote = CommonStrings.joinDetails([
+      holderText,
+      if (balance != null)
+        BalanceStrings.asOf(
+          DateTimeService.formatLong(balance.monthStart),
+        ),
+    ]);
+
+    return RecordCard(
+      icon: Icons.account_balance_wallet_outlined,
+      title: account.accountName,
+      subtitle: bank == null
+          ? DepositStrings.unknownBank
+          : CommonStrings.joinDetails([
+              bank.shortName,
+              bank.branchName,
+            ]),
+      badge: StatusBadge(
+        label: account.status.label,
+        tone: account.isActive ? StatusTone.active : StatusTone.closed,
       ),
-      decoration: BoxDecoration(
-        color: colors.surface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: borderColor),
+      fields: [
+        InfoField(
+          label: BalanceStrings.balance,
+          value: balance == null
+              ? CommonStrings.emptyValue
+              : Money.format(balance.balance),
+          emphasised: balance != null,
+        ),
+        InfoField(
+          label: AccountStrings.accountNumber,
+          value: account.maskedAccountNumber,
+        ),
+        InfoField(
+          label: AccountStrings.type,
+          value: account.accountType.label,
+        ),
+        InfoField(
+          label: DepositStrings.fieldInterest,
+          value: account.interestRate == null
+              ? CommonStrings.emptyValue
+              : '${account.interestRate!.toStringAsFixed(2)}%',
+        ),
+        InfoField(
+          label: account.isActive
+              ? AccountStrings.opened
+              : AccountStrings.closed,
+          value: account.isActive
+              ? (account.openedOn == null
+                  ? CommonStrings.emptyValue
+                  : DateTimeService.formatLong(account.openedOn!))
+              : (account.closedOn == null
+                  ? CommonStrings.emptyValue
+                  : DateTimeService.formatLong(account.closedOn!)),
+        ),
+      ],
+      footnote: footnote,
+      warning: account.isActive && balance == null
+          ? BalanceStrings.notRecorded
+          : null,
+      expandableIcon: Icons.timeline_rounded,
+      expandableTitle: BalanceStrings.history,
+      expandableSubtitle: BalanceStrings.historyHint,
+      onExpansionChanged: (expanded) {
+        if (expanded && !_historyOpened) {
+          setState(() => _historyOpened = true);
+        }
+      },
+      expandable: _BalanceHistoryList(
+        accountId: account.id!,
+        enabled: _historyOpened,
+        currentId: balance?.id,
+        onEdit: widget.onEditBalance,
+        onDelete: widget.onDeleteBalance,
       ),
+      actions: [
+        RecordActionsMenu(
+          actions: [
+            if (account.isActive)
+              const RecordAction(
+                value: 'balance',
+                label: BalanceStrings.updateBalance,
+                icon: Icons.savings_outlined,
+              ),
+            const RecordAction(
+              value: 'edit',
+              label: CommonStrings.edit,
+              icon: Icons.edit_outlined,
+            ),
+            if (account.isActive)
+              const RecordAction(
+                value: 'close',
+                label: AccountStrings.closeConfirm,
+                icon: Icons.lock_outline_rounded,
+              ),
+            const RecordAction(
+              value: 'delete',
+              label: CommonStrings.delete,
+              icon: Icons.delete_outline,
+              isDestructive: true,
+              separatorBefore: true,
+            ),
+          ],
+          onSelected: (value) {
+            switch (value) {
+              case 'balance':
+                widget.onRecordBalance();
+              case 'edit':
+                widget.onEdit();
+              case 'close':
+                widget.onClose();
+              case 'delete':
+                widget.onDelete();
+            }
+          },
+        ),
+      ],
+    );
+  }
+}
+
+/// Every balance recorded against one account, newest month first.
+///
+/// [enabled] stays false until the drawer is opened, so a page of cards does
+/// not run one history query each on first paint.
+class _BalanceHistoryList extends ConsumerWidget {
+  final int accountId;
+  final bool enabled;
+
+  /// The entry that counts as the account's current balance.
+  final int? currentId;
+
+  final ValueChanged<AccountBalance> onEdit;
+  final ValueChanged<AccountBalance> onDelete;
+
+  const _BalanceHistoryList({
+    required this.accountId,
+    required this.enabled,
+    required this.currentId,
+    required this.onEdit,
+    required this.onDelete,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (!enabled) return const SizedBox.shrink();
+
+    final historyAsync = ref.watch(accountBalanceHistoryProvider(accountId));
+
+    return historyAsync.when(
+      loading: () => const LoadingStateView(expand: false),
+      error: (error, _) => ErrorStateView(
+        title: BalanceStrings.historyLoadFailed,
+        detail: '$error',
+        onRetry: () => ref.invalidate(
+          accountBalanceHistoryProvider(accountId),
+        ),
+        expand: false,
+      ),
+      data: (history) {
+        if (history.isEmpty) {
+          return const EmptyState(
+            icon: Icons.timeline_rounded,
+            title: BalanceStrings.noHistory,
+            message: BalanceStrings.noHistoryHint,
+            expand: false,
+          );
+        }
+
+        return Column(
+          children: [
+            for (final entry in history)
+              _BalanceHistoryRow(
+                entry: entry,
+                isCurrent: entry.id == currentId,
+                onEdit: () => onEdit(entry),
+                onDelete: () => onDelete(entry),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _BalanceHistoryRow extends StatelessWidget {
+  final AccountBalance entry;
+  final bool isCurrent;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
+
+  const _BalanceHistoryRow({
+    required this.entry,
+    required this.isCurrent,
+    required this.onEdit,
+    required this.onDelete,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
         children: [
-          Container(
-            width: 46,
-            height: 46,
-            decoration: BoxDecoration(
-              color: colors.secondaryContainer,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Icon(
-              Icons.account_balance_wallet_outlined,
-              color: colors.primary,
-              size: 22,
-            ),
+          Icon(
+            Icons.circle,
+            size: 8,
+            color: isCurrent ? colors.primary : colors.outlineVariant,
           ),
-
-          const SizedBox(width: 18),
-
+          const SizedBox(width: 14),
           Expanded(
+            flex: 3,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        account.accountName,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    _StatusLabel(isActive: isActive),
-                  ],
-                ),
-
-                const SizedBox(height: 8),
-
                 Text(
-                  '${account.accountType}  •  '
-                  '•••• ${_lastFour(account.accountNumber)}',
-                  style: TextStyle(
+                  DateTimeService.formatMonth(entry.monthStart),
+                  style: const TextStyle(
                     fontSize: 12,
-                    color: colors.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
-
-                const SizedBox(height: 6),
-
+                const SizedBox(height: 2),
                 Text(
-                  bank == null
-                      ? 'Bank information unavailable'
-                      : '${bank?.shortName ?? "Unknown Bank"}  •  '
-                          '${bank?.branchName ?? "Unknown Branch"}',
+                  CommonStrings.joinDetails([
+                    BalanceStrings.recordedOn,
+                    DateTimeService.formatLong(entry.recordedDate),
+                    if (entry.notes != null) entry.notes!,
+                  ]),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 12,
+                    fontSize: 11,
                     color: colors.onSurfaceVariant,
                   ),
-                ),
-
-                const SizedBox(height: 7),
-
-                FutureBuilder<List<int>>(
-                  future: getHolderIds(),
-                  builder: (context, snapshot) {
-                    if (snapshot.connectionState ==
-                        ConnectionState.waiting) {
-                      return Text(
-                        'Loading holders...',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: colors.onSurfaceVariant,
-                        ),
-                      );
-                    }
-
-                    if (snapshot.hasError) {
-                      return Text(
-                        'Unable to load holders',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: colors.error,
-                        ),
-                      );
-                    }
-
-                    final names = (snapshot.data ?? [])
-                        .map((id) => userMap[id]?.name)
-                        .whereType<String>()
-                        .toList();
-
-                    return Text(
-                      names.isEmpty
-                          ? 'No holders found'
-                          : 'Holders: ${names.join(', ')}',
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: colors.onSurfaceVariant,
-                      ),
-                      overflow: TextOverflow.ellipsis,
-                    );
-                  },
                 ),
               ],
             ),
           ),
-
-          const SizedBox(width: 12),
-
-          IconButton(
-            tooltip: 'Edit account',
-            onPressed: onEdit,
-            icon: const Icon(Icons.edit_outlined, size: 19),
-          ),
-
-          if (isActive)
-            IconButton(
-              tooltip: 'Close account',
-              onPressed: onClose,
-              icon: Icon(
-                Icons.lock_outline_rounded,
-                size: 19,
-                color: colors.onSurfaceVariant,
+          Expanded(
+            flex: 2,
+            child: Text(
+              Money.format(entry.balance),
+              textAlign: TextAlign.end,
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
               ),
             ),
-
+          ),
+          const SizedBox(width: 14),
+          SizedBox(
+            width: 64,
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: isCurrent
+                  ? const StatusBadge(
+                      label: BalanceStrings.latest,
+                      tone: StatusTone.active,
+                    )
+                  : const SizedBox.shrink(),
+            ),
+          ),
+          const SizedBox(width: 4),
           IconButton(
-            tooltip: 'Delete account',
+            tooltip: BalanceStrings.editEntry,
+            visualDensity: VisualDensity.compact,
+            onPressed: onEdit,
+            icon: const Icon(Icons.edit_outlined, size: 17),
+          ),
+          IconButton(
+            tooltip: BalanceStrings.deleteEntry,
+            visualDensity: VisualDensity.compact,
             onPressed: onDelete,
             icon: Icon(
-              Icons.delete_outline_rounded,
-              size: 19,
+              Icons.delete_outline,
+              size: 17,
               color: colors.error,
             ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  String _lastFour(String accountNumber) {
-    if (accountNumber.length <= 4) return accountNumber;
-    return accountNumber.substring(accountNumber.length - 4);
-  }
-}
-
-class _StatusLabel extends StatelessWidget {
-  final bool isActive;
-
-  const _StatusLabel({
-    required this.isActive,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: 9,
-        vertical: 4,
-      ),
-      decoration: BoxDecoration(
-        color: isActive
-            ? colors.primaryContainer
-            : colors.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Text(
-        isActive ? 'Active' : 'Closed',
-        style: TextStyle(
-          fontSize: 10,
-          fontWeight: FontWeight.w600,
-          color: isActive
-              ? colors.onPrimaryContainer
-              : colors.onSurfaceVariant,
-        ),
-      ),
-    );
-  }
-}
-
-class _EmptyAccountsState extends StatelessWidget {
-  final VoidCallback onAdd;
-
-  const _EmptyAccountsState({
-    required this.onAdd,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            Icons.account_balance_wallet_outlined,
-            size: 48,
-            color: colors.onSurfaceVariant,
-          ),
-          const SizedBox(height: 16),
-          const Text(
-            'No savings accounts yet',
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'Add your first savings account to get started.',
-            style: TextStyle(
-              fontSize: 13,
-              color: colors.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: 20),
-          OutlinedButton.icon(
-            onPressed: onAdd,
-            icon: const Icon(Icons.add, size: 18),
-            label: const Text('Add Account'),
           ),
         ],
       ),

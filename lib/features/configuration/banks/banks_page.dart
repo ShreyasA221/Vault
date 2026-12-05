@@ -1,25 +1,51 @@
-
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../constants/app_strings.dart';
 import '../../../data/providers/bank_provider.dart';
-import '../../../../models/app_bank.dart';
+import '../../../models/app_bank.dart';
+import '../../../shared/feedback.dart';
+import '../../../shared/info_field.dart';
+import '../../../shared/list_toolbar.dart';
+import '../../../shared/page_layout.dart';
+import '../../../shared/record_card.dart';
+import '../../../shared/state_views.dart';
 import 'bank_form.dart';
 
-class BanksPage extends ConsumerWidget {
+final _sortOptions = <SortOption<Bank>>[
+  SortOption(
+    label: BankStrings.bankName,
+    compare: (a, b) =>
+        a.bankName.toLowerCase().compareTo(b.bankName.toLowerCase()),
+  ),
+  SortOption(
+    label: BankStrings.branch,
+    compare: (a, b) =>
+        a.branchName.toLowerCase().compareTo(b.branchName.toLowerCase()),
+  ),
+  SortOption(
+    label: BankStrings.ifscCode,
+    compare: (a, b) => a.ifscCode.compareTo(b.ifscCode),
+  ),
+];
+
+class BanksPage extends ConsumerStatefulWidget {
   const BanksPage({super.key});
 
-  Future<void> _showBankDialog(
-    BuildContext context,
-    WidgetRef ref, {
-    Bank? bank,
-  }) async {
+  @override
+  ConsumerState<BanksPage> createState() => _BanksPageState();
+}
+
+class _BanksPageState extends ConsumerState<BanksPage> {
+  SortState<Bank> _sort = const SortState();
+
+  Future<void> _showBankDialog({Bank? bank}) async {
     final result = await showDialog<Bank>(
       context: context,
       builder: (_) => BankFormDialog(bank: bank),
     );
 
-    if (result == null || !context.mounted) return;
+    if (result == null || !mounted) return;
 
     try {
       final notifier = ref.read(banksProvider.notifier);
@@ -29,358 +55,170 @@ class BanksPage extends ConsumerWidget {
         excludeBankId: result.id,
       );
 
+      if (!mounted) return;
+
       if (duplicate) {
-        _showMessage(
+        showAppMessage(
           context,
-          'A bank with this IFSC code already exists.',
+          BankStrings.duplicateIfsc,
           isError: true,
         );
         return;
       }
 
-      if (result.id == null) {
+      final isNew = result.id == null;
+
+      if (isNew) {
         await notifier.addBank(result);
       } else {
         await notifier.updateBank(result);
       }
 
-      if (!context.mounted) return;
+      if (!mounted) return;
 
-      _showMessage(
+      showAppMessage(
         context,
-        result.id == null
-            ? 'Bank added successfully.'
-            : 'Bank updated successfully.',
+        isNew ? BankStrings.added : BankStrings.updated,
       );
     } catch (e) {
-      if (!context.mounted) return;
+      if (!mounted) return;
 
-      _showMessage(
-        context,
-        'Could not save bank. Please try again.',
-        isError: true,
-      );
+      showAppMessage(context, BankStrings.saveFailed(e), isError: true);
     }
   }
 
-  Future<void> _deleteBank(
-    BuildContext context,
-    WidgetRef ref,
-    Bank bank,
-  ) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) {
-        final colors = Theme.of(dialogContext).colorScheme;
-
-        return AlertDialog(
-          backgroundColor: colors.surface,
-          title: const Text('Delete Bank'),
-          content: Text(
-            'Are you sure you want to delete '
-            '${bank.bankName} - ${bank.branchName}?',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: colors.error,
-                foregroundColor: colors.onError,
-              ),
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('Delete'),
-            ),
-          ],
-        );
-      },
+  Future<void> _deleteBank(Bank bank) async {
+    final confirmed = await confirm(
+      context,
+      title: BankStrings.deleteTitle,
+      message: BankStrings.deleteMessage(bank.bankName, bank.branchName),
+      confirmLabel: CommonStrings.delete,
+      isDestructive: true,
     );
 
-    if (confirmed != true || !context.mounted) return;
+    if (!confirmed || !mounted) return;
 
     try {
       await ref.read(banksProvider.notifier).deleteBank(bank.id!);
 
-      if (!context.mounted) return;
+      if (!mounted) return;
 
-      _showMessage(context, 'Bank deleted successfully.');
+      showAppMessage(context, BankStrings.deleted);
     } catch (e) {
-      if (!context.mounted) return;
+      if (!mounted) return;
 
-      _showMessage(
+      showAppMessage(
         context,
-        'This bank cannot be deleted because it is linked '
-        'to a financial record.',
+        BankStrings.deleteFailed,
         isError: true,
       );
     }
   }
 
-  void _showMessage(
-    BuildContext context,
-    String message, {
-    bool isError = false,
-  }) {
-    final colors = Theme.of(context).colorScheme;
-
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(message),
-          backgroundColor: isError ? colors.error : null,
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-  }
-
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
+  Widget build(BuildContext context) {
     final banksAsync = ref.watch(banksProvider);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Registered Banks',
-                    style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Manage your bank branches and IFSC details.',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            FilledButton.icon(
-              onPressed: () => _showBankDialog(context, ref),
-              icon: const Icon(Icons.add, size: 18),
-              label: const Text('Add Bank'),
-            ),
-          ],
+        PageHeaderBar(
+          description: BankStrings.pageDescription,
+          action: FilledButton.icon(
+            onPressed: () => _showBankDialog(),
+            icon: const Icon(Icons.add, size: 18),
+            label: const Text(BankStrings.addButton),
+          ),
         ),
-        const SizedBox(height: 20),
-
         Expanded(
-          child: banksAsync.when(
-            loading: () => const Center(
-              child: CircularProgressIndicator(),
-            ),
-            error: (error, stackTrace) => Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.error_outline_rounded,
-                    size: 36,
-                    color: colors.error,
-                  ),
-                  const SizedBox(height: 12),
-                  const Text('Unable to load banks.'),
-                  const SizedBox(height: 12),
-                  OutlinedButton(
-                    onPressed: () => ref.invalidate(banksProvider),
-                    child: const Text('Retry'),
-                  ),
-                ],
-              ),
-            ),
-            data: (banks) {
+          child: AsyncListView<List<Bank>>(
+            value: banksAsync,
+            errorTitle: BankStrings.loadFailed,
+            onRetry: () => ref.invalidate(banksProvider),
+            builder: (banks) {
               if (banks.isEmpty) {
-                return _EmptyBanksState(
-                  onAdd: () => _showBankDialog(context, ref),
+                return EmptyState(
+                  icon: Icons.account_balance_outlined,
+                  title: BankStrings.emptyTitle,
+                  message: BankStrings.emptyMessage,
+                  actionLabel: BankStrings.addButton,
+                  onAction: () => _showBankDialog(),
                 );
               }
 
-              return ListView.separated(
-                itemCount: banks.length,
-                separatorBuilder: (_, __) =>
-                    const SizedBox(height: 10),
-                itemBuilder: (context, index) {
-                  final bank = banks[index];
+              final visible = _sort.apply(banks, _sortOptions);
 
-                  return _BankCard(
-                    bank: bank,
-                    onEdit: () => _showBankDialog(
-                      context,
-                      ref,
-                      bank: bank,
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ListToolbar<Bank>(
+                    summary: BankStrings.branchCount(banks.length),
+                    sortOptions: _sortOptions,
+                    sortState: _sort,
+                    onSortChanged: (state) => setState(() => _sort = state),
+                  ),
+                  Expanded(
+                    child: ListView.separated(
+                      padding: EdgeInsets.zero,
+                      itemCount: visible.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 10),
+                      itemBuilder: (context, index) {
+                        final bank = visible[index];
+
+                        return RecordCard(
+                          key: ValueKey(bank.id),
+                          icon: Icons.account_balance_outlined,
+                          title: bank.bankName,
+                          subtitle: bank.shortName,
+                          fields: [
+                            InfoField(
+                              label: BankStrings.branch,
+                              value: bank.branchName,
+                            ),
+                            InfoField(
+                              label: BankStrings.ifscCode,
+                              value: bank.ifscCode,
+                            ),
+                          ],
+                          footnote: bank.notes?.isNotEmpty == true
+                              ? bank.notes
+                              : null,
+                          actions: [
+                            RecordActionsMenu(
+                              actions: const [
+                                RecordAction(
+                                  value: 'edit',
+                                  label: CommonStrings.edit,
+                                  icon: Icons.edit_outlined,
+                                ),
+                                RecordAction(
+                                  value: 'delete',
+                                  label: CommonStrings.delete,
+                                  icon: Icons.delete_outline,
+                                  isDestructive: true,
+                                  separatorBefore: true,
+                                ),
+                              ],
+                              onSelected: (value) {
+                                switch (value) {
+                                  case 'edit':
+                                    _showBankDialog(bank: bank);
+                                  case 'delete':
+                                    _deleteBank(bank);
+                                }
+                              },
+                            ),
+                          ],
+                        );
+                      },
                     ),
-                    onDelete: () => _deleteBank(
-                      context,
-                      ref,
-                      bank,
-                    ),
-                  );
-                },
+                  ),
+                ],
               );
             },
           ),
         ),
       ],
-    );
-  }
-}
-
-class _BankCard extends StatelessWidget {
-  final Bank bank;
-  final VoidCallback onEdit;
-  final VoidCallback onDelete;
-
-  const _BankCard({
-    required this.bank,
-    required this.onEdit,
-    required this.onDelete,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-
-    final borderColor = theme.brightness == Brightness.dark
-        ? const Color(0xFF343A40)
-        : const Color(0xFFE8EAEC);
-
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: 18,
-        vertical: 15,
-      ),
-      decoration: BoxDecoration(
-        color: colors.surface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: borderColor),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 42,
-            height: 42,
-            decoration: BoxDecoration(
-              color: colors.secondaryContainer,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Icon(
-              Icons.account_balance_outlined,
-              color: colors.primary,
-              size: 21,
-            ),
-          ),
-          const SizedBox(width: 14),
-
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  bank.bankName,
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  '${bank.shortName}  •  ${bank.branchName}',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  'IFSC: ${bank.ifscCode}',
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          IconButton(
-            tooltip: 'Edit bank',
-            onPressed: onEdit,
-            icon: const Icon(Icons.edit_outlined, size: 19),
-          ),
-          IconButton(
-            tooltip: 'Delete bank',
-            onPressed: onDelete,
-            icon: Icon(
-              Icons.delete_outline_rounded,
-              size: 19,
-              color: colors.error,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _EmptyBanksState extends StatelessWidget {
-  final VoidCallback onAdd;
-
-  const _EmptyBanksState({
-    required this.onAdd,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            Icons.account_balance_outlined,
-            size: 48,
-            color: colors.onSurfaceVariant,
-          ),
-          const SizedBox(height: 14),
-          const Text(
-            'No banks added yet',
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            'Add your first bank branch to get started.',
-            style: TextStyle(
-              fontSize: 12,
-              color: colors.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: 18),
-          OutlinedButton.icon(
-            onPressed: onAdd,
-            icon: const Icon(Icons.add, size: 18),
-            label: const Text('Add Bank'),
-          ),
-        ],
-      ),
     );
   }
 }

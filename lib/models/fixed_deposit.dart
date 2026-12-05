@@ -1,12 +1,68 @@
 
-enum FixedDepositStatus {
-  active('Active'),
-  matured('Matured'),
-  prematurelyClosed('Prematurely Closed');
+import '../app/services/date_time_service.dart';
+
+/// When the bank pays out the interest.
+enum InterestPayout {
+  onMaturity('On Maturity', 'On maturity'),
+  monthly('Monthly', 'Monthly'),
+  quarterly('Quarterly', 'Quarterly'),
+  halfYearly('Half-yearly', 'Half-yearly'),
+  yearly('Yearly', 'Yearly');
 
   final String databaseValue;
+  final String label;
 
-  const FixedDepositStatus(this.databaseValue);
+  const InterestPayout(this.databaseValue, this.label);
+
+  static InterestPayout fromDatabase(String value) {
+    return InterestPayout.values.firstWhere(
+      (payout) => payout.databaseValue == value,
+      orElse: () => InterestPayout.onMaturity,
+    );
+  }
+
+  static Map<InterestPayout, String> get options => {
+        for (final payout in InterestPayout.values) payout: payout.label,
+      };
+}
+
+/// How often interest is added to the principal.
+///
+/// [notApplicable] stores NULL, which is what simple interest deposits hold.
+enum CompoundingFrequency {
+  notApplicable(null, 'Not applicable'),
+  monthly('Monthly', 'Monthly'),
+  quarterly('Quarterly', 'Quarterly'),
+  halfYearly('Half-yearly', 'Half-yearly'),
+  yearly('Yearly', 'Yearly');
+
+  final String? databaseValue;
+  final String label;
+
+  const CompoundingFrequency(this.databaseValue, this.label);
+
+  static CompoundingFrequency fromDatabase(String? value) {
+    return CompoundingFrequency.values.firstWhere(
+      (frequency) => frequency.databaseValue == value,
+      orElse: () => CompoundingFrequency.notApplicable,
+    );
+  }
+
+  static Map<CompoundingFrequency, String> get options => {
+        for (final frequency in CompoundingFrequency.values)
+          frequency: frequency.label,
+      };
+}
+
+enum FixedDepositStatus {
+  active('Active', 'Active'),
+  matured('Matured', 'Matured'),
+  prematurelyClosed('Prematurely Closed', 'Prematurely closed');
+
+  final String databaseValue;
+  final String label;
+
+  const FixedDepositStatus(this.databaseValue, this.label);
 
   static FixedDepositStatus fromDatabase(String value) {
     return FixedDepositStatus.values.firstWhere(
@@ -30,8 +86,8 @@ class FixedDeposit {
   final DateTime maturityDate;
   final int maturityAmount;
 
-  final String interestPayout;
-  final String? compoundingFrequency;
+  final InterestPayout interestPayout;
+  final CompoundingFrequency compoundingFrequency;
 
   final int? linkedSavingsAccountId;
   final bool autoRenewal;
@@ -53,7 +109,7 @@ class FixedDeposit {
     required this.maturityDate,
     required this.maturityAmount,
     required this.interestPayout,
-    this.compoundingFrequency,
+    this.compoundingFrequency = CompoundingFrequency.notApplicable,
     this.linkedSavingsAccountId,
     this.autoRenewal = false,
     this.status = FixedDepositStatus.active,
@@ -74,11 +130,15 @@ class FixedDeposit {
       fdNumber: map['fd_number'] as String?,
       principalAmount: map['principal_amount'] as int,
       interestRate: (map['interest_rate'] as num).toDouble(),
-      startDate: DateTime.parse(map['start_date'] as String),
-      maturityDate: DateTime.parse(map['maturity_date'] as String),
+      startDate: DateTimeService.require(map['start_date'] as String),
+      maturityDate: DateTimeService.require(map['maturity_date'] as String),
       maturityAmount: map['maturity_amount'] as int,
-      interestPayout: map['interest_payout'] as String,
-      compoundingFrequency: map['compounding_frequency'] as String?,
+      interestPayout: InterestPayout.fromDatabase(
+        map['interest_payout'] as String,
+      ),
+      compoundingFrequency: CompoundingFrequency.fromDatabase(
+        map['compounding_frequency'] as String?,
+      ),
       linkedSavingsAccountId:
           map['linked_savings_account_id'] as int?,
       autoRenewal: (map['auto_renewal'] as int) == 1,
@@ -98,11 +158,11 @@ class FixedDeposit {
       'fd_number': fdNumber,
       'principal_amount': principalAmount,
       'interest_rate': interestRate,
-      'start_date': startDate.toIso8601String(),
-      'maturity_date': maturityDate.toIso8601String(),
+      'start_date': DateTimeService.store(startDate),
+      'maturity_date': DateTimeService.store(maturityDate),
       'maturity_amount': maturityAmount,
-      'interest_payout': interestPayout,
-      'compounding_frequency': compoundingFrequency,
+      'interest_payout': interestPayout.databaseValue,
+      'compounding_frequency': compoundingFrequency.databaseValue,
       'linked_savings_account_id': linkedSavingsAccountId,
       'auto_renewal': autoRenewal ? 1 : 0,
       'status': status.databaseValue,

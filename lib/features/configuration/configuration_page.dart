@@ -1,20 +1,15 @@
-
 import 'package:material_ui/material_ui.dart';
 
-import 'users/users_page.dart';
+import '../../constants/app_strings.dart';
+import '../../shared/page_layout.dart';
 import 'banks/banks_page.dart';
+import 'users/users_page.dart';
 
+/// Family members and banks, the reference data everything else points at.
+///
+/// The top bar already names this page, so it opens straight onto its tabs.
 class ConfigurationPage extends StatefulWidget {
-  final String title;
-  final String description;
-  final IconData icon;
-
-  const ConfigurationPage({
-    super.key,
-    required this.title,
-    required this.description,
-    required this.icon,
-  });
+  const ConfigurationPage({super.key});
 
   @override
   State<ConfigurationPage> createState() => _ConfigurationPageState();
@@ -38,62 +33,13 @@ class _ConfigurationPageState extends State<ConfigurationPage>
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final isDark = theme.brightness == Brightness.dark;
+    final colors = Theme.of(context).colorScheme;
 
-    final borderColor = isDark
-        ? const Color(0xFF343A40)
-        : const Color(0xFFE8EAEC);
-
-    return Padding(
-      padding: const EdgeInsets.all(32),
+    return PageBody(
+      padding: const EdgeInsets.fromLTRB(32, 18, 32, 28),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  color: colors.secondaryContainer,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Icon(
-                  widget.icon,
-                  color: colors.primary,
-                  size: 22,
-                ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      widget.title,
-                      style: const TextStyle(
-                        fontSize: 23,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      widget.description,
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: colors.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-
-          const SizedBox(height: 28),
-
           TabBar(
             controller: _tabController,
             isScrollable: true,
@@ -101,31 +47,38 @@ class _ConfigurationPageState extends State<ConfigurationPage>
             labelColor: colors.primary,
             unselectedLabelColor: colors.onSurfaceVariant,
             indicatorColor: colors.primary,
-            dividerColor: borderColor,
+            indicatorSize: TabBarIndicatorSize.label,
+            dividerColor: colors.outlineVariant,
+            labelStyle: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+            ),
+            unselectedLabelStyle: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w500,
+            ),
             tabs: const [
               Tab(
-                icon: Icon(Icons.people_outline_rounded),
-                text: 'Family Members',
+                height: 44,
+                icon: Icon(Icons.people_outline_rounded, size: 18),
+                iconMargin: EdgeInsets.only(bottom: 2),
+                text: MemberStrings.tabLabel,
               ),
               Tab(
-                icon: Icon(Icons.account_balance_outlined),
-                text: 'Banks',
+                height: 44,
+                icon: Icon(Icons.account_balance_outlined, size: 18),
+                iconMargin: EdgeInsets.only(bottom: 2),
+                text: BankStrings.tabLabel,
               ),
             ],
           ),
-
-          const SizedBox(height: 24),
-
+          const SizedBox(height: 22),
           Expanded(
             child: TabBarView(
               controller: _tabController,
               children: const [
-                UsersPage(
-                  title: 'Family Members',
-                  description: 'Manage family members and ownership details.',
-                  icon: Icons.people_outline_rounded,
-                ),
-                const BanksPage(),
+                UsersPage(),
+                BanksPage(),
               ],
             ),
           ),

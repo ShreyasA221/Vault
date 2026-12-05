@@ -1,13 +1,65 @@
+import '../app/services/date_time_service.dart';
+
+/// What kind of bank account this is.
+///
+/// [databaseValue] is what goes in the `account_type` column; [label] is what
+/// the user sees. Keep the two apart so wording can change without a
+/// migration.
+enum SavingsAccountType {
+  savings('Savings', 'Savings'),
+  ppf('PPF', 'PPF'),
+  epf('EPF', 'EPF'),
+  lic('LIC', 'LIC'),
+  other('Other', 'Other');
+
+  final String databaseValue;
+  final String label;
+
+  const SavingsAccountType(this.databaseValue, this.label);
+
+  static SavingsAccountType fromDatabase(String value) {
+    return SavingsAccountType.values.firstWhere(
+      (type) => type.databaseValue == value,
+      orElse: () => SavingsAccountType.other,
+    );
+  }
+
+  /// Options for a dropdown, in declaration order.
+  static Map<SavingsAccountType, String> get options => {
+        for (final type in SavingsAccountType.values) type: type.label,
+      };
+}
+
+/// Whether an account is still in use.
+///
+/// The `savings_accounts` table has a CHECK constraint on these exact
+/// values, so [databaseValue] must stay in step with the schema.
+enum SavingsAccountStatus {
+  active('Active', 'Active'),
+  closed('Closed', 'Closed');
+
+  final String databaseValue;
+  final String label;
+
+  const SavingsAccountStatus(this.databaseValue, this.label);
+
+  static SavingsAccountStatus fromDatabase(String? value) {
+    return SavingsAccountStatus.values.firstWhere(
+      (status) => status.databaseValue == value,
+      orElse: () => SavingsAccountStatus.active,
+    );
+  }
+}
 
 class SavingsAccount {
   final int? id;
   final String accountName;
   final int bankId;
   final String accountNumber;
-  final String accountType;
+  final SavingsAccountType accountType;
   final DateTime? openedOn;
   final DateTime? closedOn;
-  final String status;
+  final SavingsAccountStatus status;
   final double? interestRate;
   final String? notes;
   final String createdAt;
@@ -21,14 +73,23 @@ class SavingsAccount {
     required this.accountType,
     this.openedOn,
     this.closedOn,
-    this.status = 'Active',
+    this.status = SavingsAccountStatus.active,
     this.interestRate,
     this.notes,
     required this.createdAt,
     required this.updatedAt,
   });
 
-  bool get isActive => status == 'Active';
+  bool get isActive => status == SavingsAccountStatus.active;
+
+  /// The account number with all but the last four digits hidden.
+  String get maskedAccountNumber {
+    final trimmed = accountNumber.trim();
+
+    if (trimmed.length <= 4) return trimmed;
+
+    return '••••${trimmed.substring(trimmed.length - 4)}';
+  }
 
   factory SavingsAccount.fromMap(Map<String, dynamic> map) {
     return SavingsAccount(
@@ -36,14 +97,12 @@ class SavingsAccount {
       accountName: map['account_name'] as String,
       bankId: map['bank_id'] as int,
       accountNumber: map['account_number'] as String,
-      accountType: map['account_type'] as String,
-      openedOn: map['opened_on'] != null
-          ? DateTime.parse(map['opened_on'] as String)
-          : null,
-      closedOn: map['closed_on'] != null
-          ? DateTime.parse(map['closed_on'] as String)
-          : null,
-      status: map['status'] as String? ?? 'Active',
+      accountType: SavingsAccountType.fromDatabase(
+        map['account_type'] as String,
+      ),
+      openedOn: DateTimeService.parse(map['opened_on'] as String?),
+      closedOn: DateTimeService.parse(map['closed_on'] as String?),
+      status: SavingsAccountStatus.fromDatabase(map['status'] as String?),
       interestRate: map['interest_rate'] == null
           ? null
           : (map['interest_rate'] as num).toDouble(),
@@ -58,10 +117,10 @@ class SavingsAccount {
       'account_name': accountName,
       'bank_id': bankId,
       'account_number': accountNumber,
-      'account_type': accountType,
-      'opened_on': openedOn?.toIso8601String(),
-      'closed_on': closedOn?.toIso8601String(),
-      'status': status,
+      'account_type': accountType.databaseValue,
+      'opened_on': DateTimeService.storeNullable(openedOn),
+      'closed_on': DateTimeService.storeNullable(closedOn),
+      'status': status.databaseValue,
       'interest_rate': interestRate,
       'notes': notes,
       'created_at': createdAt,
@@ -74,10 +133,10 @@ class SavingsAccount {
     String? accountName,
     int? bankId,
     String? accountNumber,
-    String? accountType,
+    SavingsAccountType? accountType,
     DateTime? openedOn,
     DateTime? closedOn,
-    String? status,
+    SavingsAccountStatus? status,
     double? interestRate,
     String? notes,
     String? createdAt,

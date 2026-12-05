@@ -2,144 +2,148 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../constants/app_strings.dart';
 import '../../app/providers/theme_provider.dart';
+import 'backup_section.dart';
+import 'settings_card.dart';
 
-class SettingsPage extends ConsumerWidget {
-  final String title;
-  final String description;
-  final IconData icon;
+class SettingsPage extends StatelessWidget {
+  const SettingsPage({super.key});
 
-  const SettingsPage({
-    super.key,
-    required this.title,
-    required this.description,
-    required this.icon,
-  });
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(32, 24, 32, 32),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 780),
+        child: const Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _AppearanceSection(),
+            SizedBox(height: 18),
+            BackupSection(),
+            SizedBox(height: 18),
+            _AboutSection(),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AppearanceSection extends ConsumerWidget {
+  const _AppearanceSection();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final themeMode = ref.watch(themeModeProvider);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    final cardColor = Theme.of(context).cardColor;
-    final borderColor = isDark
-        ? const Color(0xFF343A40)
-        : const Color(0xFFE8EAEC);
-
-    return Padding(
-      padding: const EdgeInsets.all(32),
+    return SettingsCard(
+      title: SettingsStrings.appearance,
+      description: SettingsStrings.appearanceDescription,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  color: isDark
-                      ? const Color(0xFF293B45)
-                      : const Color(0xFFEAF0F3),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Icon(
-                  icon,
-                  color: const Color(0xFF6B9BB3),
-                  size: 22,
-                ),
+          const Text(
+            SettingsStrings.theme,
+            style: TextStyle(fontWeight: FontWeight.w500),
+          ),
+          const SizedBox(height: 10),
+          SegmentedButton<ThemeMode>(
+            segments: const [
+              ButtonSegment(
+                value: ThemeMode.light,
+                label: Text(SettingsStrings.themeLight),
+                icon: Icon(Icons.light_mode_outlined),
               ),
-              const SizedBox(width: 14),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: const TextStyle(
-                      fontSize: 23,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    description,
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
+              ButtonSegment(
+                value: ThemeMode.dark,
+                label: Text(SettingsStrings.themeDark),
+                icon: Icon(Icons.dark_mode_outlined),
+              ),
+              ButtonSegment(
+                value: ThemeMode.system,
+                label: Text(SettingsStrings.themeSystem),
+                icon: Icon(Icons.settings_suggest_outlined),
               ),
             ],
+            selected: {themeMode},
+            onSelectionChanged: (value) {
+              ref.read(themeModeProvider.notifier).setTheme(value.first);
+            },
           ),
+        ],
+      ),
+    );
+  }
+}
 
-          const SizedBox(height: 32),
+class _AboutSection extends StatelessWidget {
+  const _AboutSection();
 
-          Container(
-            width: 520,
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              color: cardColor,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: borderColor),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Appearance',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  'Choose how Vault looks on your device.',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(height: 20),
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
 
-                const Text(
-                  'Theme',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                const SizedBox(height: 10),
-
-                SegmentedButton<ThemeMode>(
-                  segments: const [
-                    ButtonSegment(
-                      value: ThemeMode.light,
-                      label: Text('Light'),
-                      icon: Icon(Icons.light_mode_outlined),
-                    ),
-                    ButtonSegment(
-                      value: ThemeMode.dark,
-                      label: Text('Dark'),
-                      icon: Icon(Icons.dark_mode_outlined),
-                    ),
-                    ButtonSegment(
-                      value: ThemeMode.system,
-                      label: Text('System'),
-                      icon: Icon(Icons.settings_suggest_outlined),
-                    ),
-                  ],
-                  selected: {themeMode},
-                  onSelectionChanged: (value) {
-                    ref
-                        .read(themeModeProvider.notifier)
-                        .setTheme(value.first);
-                  },
-                ),
-              ],
+    return SettingsCard(
+      title: SettingsStrings.about,
+      description: SettingsStrings.aboutDescription,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _AboutRow(
+            label: SettingsStrings.versionLabel,
+            value: AppStrings.version,
+          ),
+          const SizedBox(height: 10),
+          _AboutRow(
+            label: SettingsStrings.storageLabel,
+            value: SettingsStrings.storageValue,
+          ),
+          const SizedBox(height: 14),
+          Text(
+            SettingsStrings.privacyNote,
+            style: TextStyle(
+              fontSize: 11,
+              color: colors.onSurfaceVariant,
             ),
           ),
         ],
       ),
+    );
+  }
+}
+
+class _AboutRow extends StatelessWidget {
+  final String label;
+  final String value;
+
+  const _AboutRow({
+    required this.label,
+    required this.value,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+
+    return Row(
+      children: [
+        SizedBox(
+          width: 90,
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              color: colors.onSurfaceVariant,
+            ),
+          ),
+        ),
+        Text(
+          value,
+          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+        ),
+      ],
     );
   }
 }

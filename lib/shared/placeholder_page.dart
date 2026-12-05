@@ -1,6 +1,8 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import '../constants/app_strings.dart';
+
 class PlaceholderPage extends StatelessWidget {
   final String title;
   final String description;
@@ -44,7 +46,7 @@ class PlaceholderPage extends StatelessWidget {
           ),
           const SizedBox(height: 18),
           Text(
-            'Coming in the next development phase',
+            NavStrings.comingSoon,
             style: TextStyle(
               fontSize: 11,
               color: colors.primary,

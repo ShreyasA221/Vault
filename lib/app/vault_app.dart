@@ -1,4 +1,5 @@
 
+import '../constants/app_strings.dart';
 import 'app_theme.dart';
 import '../features/home/vault_home.dart';
 import 'package:material_ui/material_ui.dart';
@@ -13,7 +14,7 @@ class VaultApp extends ConsumerWidget  {
    final themeMode = ref.watch(themeModeProvider);
 
     return MaterialApp(
-      title: 'Vault',
+      title: AppStrings.appName,
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light,
       darkTheme: AppTheme.dark,

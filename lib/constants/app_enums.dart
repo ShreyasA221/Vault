@@ -4,7 +4,7 @@ enum AppFeatureId {
   savingsAccounts,
   fixedDeposits,
   recurringDeposits,
-  reminders,
+  portfolio,
   configuration,
   settings,
 }

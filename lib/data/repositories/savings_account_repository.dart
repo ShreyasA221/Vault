@@ -1,6 +1,7 @@
 
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import '../../app/services/date_time_service.dart';
 import '../../models/savings_account.dart';
 
 class SavingsAccountRepository {
@@ -18,7 +19,9 @@ class SavingsAccountRepository {
     final result = await database.query(
       'savings_accounts',
       where: activeOnly ? 'status = ?' : null,
-      whereArgs: activeOnly ? ['Active'] : null,
+      whereArgs: activeOnly
+          ? [SavingsAccountStatus.active.databaseValue]
+          : null,
       orderBy: 'account_name COLLATE NOCASE ASC',
     );
 
@@ -48,6 +51,28 @@ class SavingsAccountRepository {
     );
 
     return result.map((row) => row['user_id'] as int).toList();
+  }
+
+  /// Holder ids for every account, keyed by account id.
+  ///
+  /// One query instead of one per account, for callers that need to filter
+  /// accounts by who holds them.
+  Future<Map<int, List<int>>> getHoldersByAccount() async {
+    final rows = await database.query(
+      'savings_account_holders',
+      columns: ['savings_account_id', 'user_id'],
+      orderBy: 'savings_account_id ASC, user_id ASC',
+    );
+
+    final holders = <int, List<int>>{};
+
+    for (final row in rows) {
+      final accountId = row['savings_account_id'] as int;
+
+      holders.putIfAbsent(accountId, () => []).add(row['user_id'] as int);
+    }
+
+    return holders;
   }
 
   // ---------------------------------------------------------
@@ -152,17 +177,16 @@ class SavingsAccountRepository {
   // ---------------------------------------------------------
 
   Future<int> closeAccount(int accountId) async {
-    final now = DateTime.now().toIso8601String();
-
     return database.update(
       'savings_accounts',
       {
-        'status': 'Closed',
-        'closed_on': now,
-        'updated_at': now,
+        'status': SavingsAccountStatus.closed.databaseValue,
+        // A closing date, to match how opened_on is captured.
+        'closed_on': DateTimeService.storeToday(),
+        'updated_at': DateTimeService.timestamp(),
       },
       where: 'id = ? AND status = ?',
-      whereArgs: [accountId, 'Active'],
+      whereArgs: [accountId, SavingsAccountStatus.active.databaseValue],
     );
   }
 
@@ -170,11 +194,25 @@ class SavingsAccountRepository {
   // DELETE
   // ---------------------------------------------------------
 
+  /// Deletes an account and the balances recorded against it.
+  ///
+  /// Both happen in one transaction: account_balance_history holds a
+  /// RESTRICT foreign key, so the history has to go first, and if the
+  /// account itself cannot be deleted - a deposit still links to it - the
+  /// whole thing rolls back rather than losing the history.
   Future<int> deleteAccount(int accountId) async {
-    return database.delete(
-      'savings_accounts',
-      where: 'id = ?',
-      whereArgs: [accountId],
-    );
+    return database.transaction((txn) async {
+      await txn.delete(
+        'account_balance_history',
+        where: 'savings_account_id = ?',
+        whereArgs: [accountId],
+      );
+
+      return txn.delete(
+        'savings_accounts',
+        where: 'id = ?',
+        whereArgs: [accountId],
+      );
+    });
   }
 }

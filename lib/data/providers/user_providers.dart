@@ -1,22 +1,19 @@
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../data/repositories/user_repository.dart';
-import '../../../database/database_provider.dart';
-import '../../../models/app_user.dart';
+import '../../database/database_provider.dart';
+import '../../models/app_user.dart';
+import '../repositories/user_repository.dart';
 
-// Repository
 final userRepositoryProvider = FutureProvider<UserRepository>((ref) async {
-  final db = await ref.watch(databaseProvider.future);
-  return UserRepository(db);
+  final database = await ref.watch(databaseProvider.future);
+
+  return UserRepository(database);
 });
 
-// User state and operations
-final usersProvider =
-    AsyncNotifierProvider<UsersNotifier, List<AppUser>>(
+final usersProvider = AsyncNotifierProvider<UsersNotifier, List<AppUser>>(
   UsersNotifier.new,
 );
-
 
 class UsersNotifier extends AsyncNotifier<List<AppUser>> {
   late UserRepository _repository;
@@ -24,31 +21,27 @@ class UsersNotifier extends AsyncNotifier<List<AppUser>> {
   @override
   Future<List<AppUser>> build() async {
     _repository = await ref.watch(userRepositoryProvider.future);
+
     return _repository.getUsers();
   }
 
   Future<void> addUser(String name) async {
-    await _repository.insertUser(
-      AppUser(id: 0, name: name),
-    );
-
-    await _refreshUsers();
+    await _repository.insertUser(AppUser(id: 0, name: name));
+    await _refresh();
   }
 
   Future<void> updateUser(AppUser user) async {
     await _repository.updateUser(user);
-
-    await _refreshUsers();
+    await _refresh();
   }
 
   Future<void> deleteUser(int id) async {
     await _repository.deleteUser(id);
-
-    await _refreshUsers();
+    await _refresh();
   }
 
-  Future<void> _refreshUsers() async {
-    state = AsyncData(await _repository.getUsers());
+  /// Re-reads the list, leaving the current data on screen while it loads.
+  Future<void> _refresh() async {
+    state = await AsyncValue.guard(_repository.getUsers);
   }
 }
-

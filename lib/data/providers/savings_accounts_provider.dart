@@ -6,8 +6,9 @@ import '../../models/savings_account.dart';
 import '../repositories/savings_account_repository.dart';
 
 final savingsAccountRepositoryProvider =
-    Provider<SavingsAccountRepository>((ref) {
-  final database = ref.watch(databaseProvider).requireValue;
+    FutureProvider<SavingsAccountRepository>((ref) async {
+  final database = await ref.watch(databaseProvider.future);
+
   return SavingsAccountRepository(database);
 });
 
@@ -16,15 +17,39 @@ final savingsAccountsProvider =
   SavingsAccountsNotifier.new,
 );
 
-class SavingsAccountsNotifier
-    extends AsyncNotifier<List<SavingsAccount>> {
+/// Holder ids for one account.
+///
+/// Riverpod caches this per account id, so a list of cards reads each
+/// account's holders once instead of on every rebuild.
+final savingsAccountHolderIdsProvider =
+    FutureProvider.family<List<int>, int>((ref, accountId) async {
+  // Holders change when an account is saved, so follow the list.
+  await ref.watch(savingsAccountsProvider.future);
+
+  final repository = await ref.watch(savingsAccountRepositoryProvider.future);
+
+  return repository.getAccountHolderIds(accountId);
+});
+
+/// Holder ids for every account at once.
+///
+/// Used where accounts must be filtered by who holds them, such as the
+/// linked account picker on a deposit form.
+final savingsAccountHoldersMapProvider =
+    FutureProvider<Map<int, List<int>>>((ref) async {
+  await ref.watch(savingsAccountsProvider.future);
+
+  final repository = await ref.watch(savingsAccountRepositoryProvider.future);
+
+  return repository.getHoldersByAccount();
+});
+
+class SavingsAccountsNotifier extends AsyncNotifier<List<SavingsAccount>> {
   late SavingsAccountRepository _repository;
 
   @override
   Future<List<SavingsAccount>> build() async {
-    final database = await ref.watch(databaseProvider.future);
-
-    _repository = SavingsAccountRepository(database);
+    _repository = await ref.watch(savingsAccountRepositoryProvider.future);
 
     return _repository.getAllAccounts();
   }
@@ -59,11 +84,8 @@ class SavingsAccountsNotifier
     await _refresh();
   }
 
+  /// Re-reads the list, leaving the current data on screen while it loads.
   Future<void> _refresh() async {
-    state = const AsyncLoading();
-
-    state = await AsyncValue.guard(
-      () => _repository.getAllAccounts(),
-    );
+    state = await AsyncValue.guard(_repository.getAllAccounts);
   }
 }

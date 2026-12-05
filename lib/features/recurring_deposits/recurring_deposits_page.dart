@@ -1,261 +1,197 @@
-
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../models/recurring_deposit.dart';
-import '../../models/app_bank.dart';
+import '../../app/services/date_time_service.dart';
+import '../../constants/app_strings.dart';
 import '../../data/providers/bank_provider.dart';
 import '../../data/providers/recurring_deposits_provider.dart';
+import '../../data/providers/user_providers.dart';
+import '../../models/app_bank.dart';
+import '../../models/app_user.dart';
+import '../../models/recurring_deposit.dart';
+import '../../shared/feedback.dart';
+import '../../shared/info_field.dart';
+import '../../shared/list_toolbar.dart';
+import '../../shared/money.dart';
+import '../../shared/page_layout.dart';
+import '../../shared/record_editors.dart';
+import '../../shared/record_card.dart';
+import '../../shared/state_views.dart';
+import '../../shared/status_badge.dart';
 
-import 'recurring_deposit_form.dart';
+final _sortOptions = <SortOption<RecurringDeposit>>[
+  SortOption(
+    label: DepositStrings.maturityDate,
+    compare: (a, b) => a.maturityDate.compareTo(b.maturityDate),
+  ),
+  SortOption(
+    label: RecurringDepositStrings.monthlyInstallment,
+    compare: (a, b) => a.monthlyInstallment.compareTo(b.monthlyInstallment),
+    defaultAscending: false,
+  ),
+  SortOption(
+    label: DepositStrings.fieldMaturityValue,
+    compare: (a, b) => a.maturityAmount.compareTo(b.maturityAmount),
+    defaultAscending: false,
+  ),
+  SortOption(
+    label: DepositStrings.interestRate,
+    compare: (a, b) => a.interestRate.compareTo(b.interestRate),
+    defaultAscending: false,
+  ),
+  SortOption(
+    label: DepositStrings.startDate,
+    compare: (a, b) => a.startDate.compareTo(b.startDate),
+    defaultAscending: false,
+  ),
+  SortOption(
+    label: SortStrings.name,
+    compare: (a, b) =>
+        a.rdName.toLowerCase().compareTo(b.rdName.toLowerCase()),
+  ),
+];
 
-class RecurringDepositsPage extends ConsumerWidget {
+class RecurringDepositsPage extends ConsumerStatefulWidget {
   const RecurringDepositsPage({super.key});
 
-  Future<void> _showDepositDialog(
-    BuildContext context,
-    WidgetRef ref, {
-    RecurringDeposit? deposit,
-  }) async {
-    List<int> holderIds = [];
+  @override
+  ConsumerState<RecurringDepositsPage> createState() =>
+      _RecurringDepositsPageState();
+}
 
-    if (deposit != null) {
-      holderIds = await ref
-          .read(recurringDepositsProvider.notifier)
-          .getHolderIds(deposit.id!);
+class _RecurringDepositsPageState
+    extends ConsumerState<RecurringDepositsPage> {
+  SortState<RecurringDeposit> _sort = const SortState();
+  bool _showInactive = false;
 
-      if (!context.mounted) return;
-    }
+  Future<void> _showDepositDialog({RecurringDeposit? deposit}) =>
+      editRecurringDeposit(context, ref, deposit: deposit);
 
-    final result = await showDialog<RecurringDepositFormResult>(
-      context: context,
-      builder: (_) => RecurringDepositFormDialog(
-        deposit: deposit,
-        initialHolderIds: holderIds,
+  Future<void> _changeStatus(
+    RecurringDeposit deposit,
+    RecurringDepositStatus status,
+  ) =>
+      changeRecurringDepositStatus(context, ref, deposit, status);
+
+  Future<void> _deleteDeposit(RecurringDeposit deposit) =>
+      removeRecurringDeposit(context, ref, deposit);
+
+  @override
+  Widget build(BuildContext context) {
+    final deposits = ref.watch(recurringDepositsProvider).value;
+    final banks = ref.watch(banksProvider).value;
+    final users = ref.watch(usersProvider).value;
+
+    return PageBody(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          PageHeaderBar(
+            description: RecurringDepositStrings.pageDescription,
+            action: FilledButton.icon(
+              onPressed: () => _showDepositDialog(),
+              icon: const Icon(Icons.add, size: 18),
+              label: const Text(RecurringDepositStrings.addButton),
+            ),
+          ),
+          Expanded(child: _buildBody(deposits, banks, users)),
+        ],
       ),
     );
+  }
 
-    if (result == null || !context.mounted) return;
+  Widget _buildBody(
+    List<RecurringDeposit>? deposits,
+    List<Bank>? banks,
+    List<AppUser>? users,
+  ) {
+    if (deposits == null || banks == null || users == null) {
+      final failed = ref.watch(recurringDepositsProvider).hasError ||
+          ref.watch(banksProvider).hasError ||
+          ref.watch(usersProvider).hasError;
 
-    try {
-      final notifier = ref.read(recurringDepositsProvider.notifier);
-
-      if (result.deposit.id == null) {
-        await notifier.addRecurringDeposit(
-          result.deposit,
-          result.holderIds,
-        );
-      } else {
-        await notifier.updateRecurringDeposit(
-          result.deposit,
-          result.holderIds,
+      if (failed) {
+        return ErrorStateView(
+          title: RecurringDepositStrings.loadFailed,
+          onRetry: () {
+            ref.invalidate(recurringDepositsProvider);
+            ref.invalidate(banksProvider);
+            ref.invalidate(usersProvider);
+          },
         );
       }
 
-      if (!context.mounted) return;
-
-      _showMessage(
-        context,
-        result.deposit.id == null
-            ? 'Recurring deposit added successfully.'
-            : 'Recurring deposit updated successfully.',
-      );
-    } catch (e) {
-      if (!context.mounted) return;
-      _showMessage(
-        context,
-        'Could not save recurring deposit: $e',
-        isError: true,
-      );
-    }
-  }
-
-  Future<void> _deleteDeposit(
-    BuildContext context,
-    WidgetRef ref,
-    RecurringDeposit deposit,
-  ) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) {
-        return AlertDialog(
-          title: const Text('Delete Recurring Deposit'),
-          content: Text(
-            'Delete ${deposit.rdName} permanently?\n\n'
-            'Its installment history will also be deleted.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: Theme.of(dialogContext).colorScheme.error,
-                foregroundColor: Theme.of(dialogContext).colorScheme.onError,
-              ),
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('Delete'),
-            ),
-          ],
-        );
-      },
-    );
-
-    if (confirmed != true || !context.mounted) return;
-
-    try {
-      await ref
-          .read(recurringDepositsProvider.notifier)
-          .deleteRecurringDeposit(deposit.id!);
-
-      if (!context.mounted) return;
-      _showMessage(context, 'Recurring deposit deleted successfully.');
-    } catch (e) {
-      if (!context.mounted) return;
-      _showMessage(
-        context,
-        'Could not delete recurring deposit: $e',
-        isError: true,
-      );
-    }
-  }
-
-  void _showMessage(
-    BuildContext context,
-    String message, {
-    bool isError = false,
-  }) {
-    final colors = Theme.of(context).colorScheme;
-
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(message),
-          backgroundColor: isError ? colors.error : null,
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-  }
-
-  String _money(int paise) {
-    return '₹${(paise / 100).toStringAsFixed(2)}';
-  }
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final colors = Theme.of(context).colorScheme;
-
-    final depositsAsync = ref.watch(recurringDepositsProvider);
-    final banksAsync = ref.watch(banksProvider);
-
-    if (depositsAsync.isLoading || banksAsync.isLoading) {
-      return const Center(child: CircularProgressIndicator());
+      return const LoadingStateView();
     }
 
-    if (depositsAsync.hasError || banksAsync.hasError) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.error_outline_rounded,
-              size: 36,
-              color: colors.error,
-            ),
-            const SizedBox(height: 12),
-            const Text('Unable to load recurring deposits.'),
-            const SizedBox(height: 12),
-            OutlinedButton(
-              onPressed: () {
-                ref.invalidate(recurringDepositsProvider);
-                ref.invalidate(banksProvider);
-              },
-              child: const Text('Retry'),
-            ),
-          ],
-        ),
+    if (deposits.isEmpty) {
+      return EmptyState(
+        icon: Icons.calendar_month_outlined,
+        title: RecurringDepositStrings.emptyTitle,
+        message: RecurringDepositStrings.emptyMessage,
+        actionLabel: RecurringDepositStrings.addButton,
+        onAction: () => _showDepositDialog(),
       );
     }
-
-    final deposits = depositsAsync.value ?? <RecurringDeposit>[];
-    final banks = banksAsync.value ?? <Bank>[];
 
     final bankMap = {
       for (final bank in banks)
         if (bank.id != null) bank.id!: bank,
     };
 
-    final activeCount = deposits
-        .where((d) => d.status == RecurringDepositStatus.active)
-        .length;
-    final maturedCount = deposits
-        .where((d) => d.status == RecurringDepositStatus.matured)
-        .length;
+    final userMap = {for (final user in users) user.id: user};
+
+    final activeCount = deposits.where((d) => d.isActive).length;
+
+    final visible = _sort.apply(
+      _showInactive
+          ? deposits
+          : deposits.where((d) => d.isActive).toList(),
+      _sortOptions,
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Recurring Deposits',
-                    style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '$activeCount active  •  $maturedCount matured  •  '
-                    '${deposits.length} total',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            FilledButton.icon(
-              onPressed: () => _showDepositDialog(context, ref),
-              icon: const Icon(Icons.add, size: 18),
-              label: const Text('Add RD'),
-            ),
-          ],
+        ListToolbar<RecurringDeposit>(
+          summary: DepositStrings.summary(
+            visible.length,
+            activeCount,
+            deposits.length,
+          ),
+          sortOptions: _sortOptions,
+          sortState: _sort,
+          onSortChanged: (state) => setState(() => _sort = state),
+          filterLabel: DepositStrings.showInactive,
+          filterValue: _showInactive,
+          onFilterChanged: (value) => setState(() => _showInactive = value),
         ),
-        const SizedBox(height: 20),
         Expanded(
-          child: deposits.isEmpty
-              ? _EmptyRecurringDepositsState(
-                  onAdd: () => _showDepositDialog(context, ref),
+          child: visible.isEmpty
+              ? EmptyState(
+                  icon: Icons.filter_alt_off_outlined,
+                  title: CommonStrings.nothingMatchesFilter,
+                  message: DepositStrings.allHidden(
+                    activeCount,
+                    DepositStrings.showInactive,
+                  ),
                 )
               : ListView.separated(
-                  itemCount: deposits.length,
+                  padding: EdgeInsets.zero,
+                  itemCount: visible.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 10),
                   itemBuilder: (context, index) {
-                    final deposit = deposits[index];
+                    final deposit = visible[index];
 
                     return _RecurringDepositCard(
                       key: ValueKey(deposit.id),
                       deposit: deposit,
                       bank: bankMap[deposit.bankId],
-                      money: _money,
-                      onEdit: () => _showDepositDialog(
-                        context,
-                        ref,
-                        deposit: deposit,
-                      ),
-                      onDelete: () => _deleteDeposit(
-                        context,
-                        ref,
-                        deposit,
-                      ),
+                      users: userMap,
+                      onEdit: () => _showDepositDialog(deposit: deposit),
+                      onDelete: () => _deleteDeposit(deposit),
+                      onStatusChanged: (status) =>
+                          _changeStatus(deposit, status),
                     );
                   },
                 ),
@@ -268,17 +204,19 @@ class RecurringDepositsPage extends ConsumerWidget {
 class _RecurringDepositCard extends ConsumerStatefulWidget {
   final RecurringDeposit deposit;
   final Bank? bank;
-  final String Function(int) money;
+  final Map<int, AppUser> users;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
+  final ValueChanged<RecurringDepositStatus> onStatusChanged;
 
   const _RecurringDepositCard({
     super.key,
     required this.deposit,
     required this.bank,
-    required this.money,
+    required this.users,
     required this.onEdit,
     required this.onDelete,
+    required this.onStatusChanged,
   });
 
   @override
@@ -288,19 +226,17 @@ class _RecurringDepositCard extends ConsumerStatefulWidget {
 
 class _RecurringDepositCardState
     extends ConsumerState<_RecurringDepositCard> {
-  Future<List<RDInstallment>>? _installmentsFuture;
+  Future<List<RDInstallment>>? _installments;
 
-  Future<void> _loadInstallments() async {
+  void _loadInstallments() {
     setState(() {
-      _installmentsFuture = ref
+      _installments = ref
           .read(recurringDepositsProvider.notifier)
           .getInstallments(widget.deposit.id!);
     });
   }
 
-  Future<void> _changeInstallmentStatus(
-    RDInstallment installment,
-  ) async {
+  Future<void> _toggleInstallment(RDInstallment installment) async {
     try {
       final notifier = ref.read(recurringDepositsProvider.notifier);
 
@@ -312,278 +248,158 @@ class _RecurringDepositCardState
 
       if (!mounted) return;
 
-      setState(() {
-        _installmentsFuture = notifier.getInstallments(
-          widget.deposit.id!,
-        );
-      });
+      _loadInstallments();
     } catch (e) {
       if (!mounted) return;
 
-      final colors = Theme.of(context).colorScheme;
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Could not update installment: $e'),
-          backgroundColor: colors.error,
-          behavior: SnackBarBehavior.floating,
-        ),
+      showAppMessage(
+        context,
+        RecurringDepositStrings.installmentFailed(e),
+        isError: true,
       );
     }
   }
 
+  StatusTone get _tone => switch (widget.deposit.status) {
+        RecurringDepositStatus.active => StatusTone.active,
+        RecurringDepositStatus.matured => StatusTone.complete,
+        RecurringDepositStatus.closed => StatusTone.closed,
+        RecurringDepositStatus.prematurelyClosed => StatusTone.closed,
+      };
+
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-
-    final borderColor = theme.brightness == Brightness.dark
-        ? const Color(0xFF343A40)
-        : const Color(0xFFE8EAEC);
-
     final deposit = widget.deposit;
 
-    return Container(
-      decoration: BoxDecoration(
-        color: colors.surface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: borderColor),
+    final holderIds =
+        ref.watch(recurringDepositHolderIdsProvider(deposit.id!)).value ??
+            const <int>[];
+
+    final holderNames = holderIds
+        .map((id) => widget.users[id]?.name)
+        .whereType<String>()
+        .toList();
+
+    final isOverdue = deposit.isActive &&
+        DateTimeService.isBeforeToday(deposit.maturityDate);
+
+    final footnote = CommonStrings.joinDetails([
+      if (holderNames.isNotEmpty)
+        DepositStrings.holders(holderNames.join(', ')),
+      if (deposit.rdNumber?.isNotEmpty == true)
+        RecurringDepositStrings.numberFootnote(deposit.rdNumber!),
+    ]);
+
+    return RecordCard(
+      icon: Icons.calendar_month_outlined,
+      title: deposit.rdName,
+      subtitle: widget.bank == null
+          ? DepositStrings.unknownBank
+          : CommonStrings.joinDetails([
+              widget.bank!.shortName,
+              widget.bank!.branchName,
+            ]),
+      badge: StatusBadge(label: deposit.status.label, tone: _tone),
+      fields: [
+        InfoField(
+          label: RecurringDepositStrings.fieldMonthly,
+          value: Money.format(deposit.monthlyInstallment),
+        ),
+        InfoField(
+          label: DepositStrings.fieldMaturityValue,
+          value: Money.format(deposit.maturityAmount),
+          emphasised: true,
+        ),
+        InfoField(
+          label: DepositStrings.fieldInterest,
+          value: '${deposit.interestRate.toStringAsFixed(2)}%',
+        ),
+        InfoField(
+          label: DepositStrings.fieldMatures,
+          value: DateTimeService.formatLong(deposit.maturityDate),
+        ),
+      ],
+      footnote: footnote.isEmpty ? null : footnote,
+      warning: isOverdue ? DepositStrings.overdueWarning : null,
+      expandableTitle: RecurringDepositStrings.installments,
+      expandableSubtitle: RecurringDepositStrings.installmentsHint,
+      onExpansionChanged: (expanded) {
+        if (expanded && _installments == null) _loadInstallments();
+      },
+      expandable: _InstallmentList(
+        future: _installments,
+        onToggle: _toggleInstallment,
       ),
-      child: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(18, 16, 10, 16),
-            child: Row(
-              children: [
-                Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: colors.secondaryContainer,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Icon(
-                    Icons.calendar_month_outlined,
-                    color: colors.primary,
-                    size: 22,
-                  ),
-                ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Flexible(
-                            child: Text(
-                              deposit.rdName,
-                              style: const TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
-                              ),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          _RDStatusLabel(
-                            status: deposit.status.databaseValue,
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 5),
-                      Text(
-                        '${widget.bank?.shortName ?? 'Unknown bank'}'
-                        '${widget.bank?.branchName.isNotEmpty == true ? ' • ${widget.bank!.branchName}' : ''}',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: colors.onSurfaceVariant,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      const SizedBox(height: 10),
-                      Wrap(
-                        spacing: 20,
-                        runSpacing: 6,
-                        children: [
-                          _RDInfoItem(
-                            label: 'Monthly installment',
-                            value: widget.money(deposit.monthlyInstallment),
-                          ),
-                          _RDInfoItem(
-                            label: 'Maturity value',
-                            value: widget.money(deposit.maturityAmount),
-                          ),
-                          _RDInfoItem(
-                            label: 'Interest',
-                            value:
-                                '${deposit.interestRate.toStringAsFixed(2)}%',
-                          ),
-                          _RDInfoItem(
-                            label: 'Maturity date',
-                            value: _formatDate(deposit.maturityDate),
-                          ),
-                        ],
-                      ),
-                      if (deposit.rdNumber?.isNotEmpty == true) ...[
-                        const SizedBox(height: 7),
-                        Text(
-                          'RD No. ${deposit.rdNumber}',
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: colors.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                PopupMenuButton<String>(
-                  tooltip: 'More actions',
-                  onSelected: (value) {
-                    if (value == 'edit') widget.onEdit();
-                    if (value == 'delete') widget.onDelete();
-                  },
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(
-                      value: 'edit',
-                      child: ListTile(
-                        dense: true,
-                        leading: Icon(Icons.edit_outlined),
-                        title: Text('Edit'),
-                      ),
-                    ),
-                    PopupMenuItem(
-                      value: 'delete',
-                      child: ListTile(
-                        dense: true,
-                        leading: Icon(Icons.delete_outline),
-                        title: Text('Delete'),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
+      actions: [
+        RecordActionsMenu(
+          actions: [
+            const RecordAction(
+              value: 'edit',
+              label: CommonStrings.edit,
+              icon: Icons.edit_outlined,
             ),
-          ),
-          Divider(height: 1, color: borderColor),
-          ExpansionTile(
-            tilePadding: const EdgeInsets.symmetric(horizontal: 18),
-            childrenPadding: const EdgeInsets.fromLTRB(18, 0, 18, 14),
-            leading: Icon(
-              Icons.receipt_long_outlined,
-              color: colors.primary,
-              size: 20,
-            ),
-            title: const Text(
-              'Installments',
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
+            if (!deposit.isMatured)
+              const RecordAction(
+                value: 'matured',
+                label: DepositStrings.markMatured,
+                icon: Icons.task_alt_rounded,
               ),
-            ),
-            subtitle: const Text(
-              'View and update monthly payments',
-              style: TextStyle(fontSize: 11),
-            ),
-            onExpansionChanged: (expanded) {
-              if (expanded && _installmentsFuture == null) {
-                _loadInstallments();
-              }
-            },
-            children: [
-              if (_installmentsFuture == null)
-                const Padding(
-                  padding: EdgeInsets.all(12),
-                  child: Text('Expand to load installments.'),
-                )
-              else
-                FutureBuilder<List<RDInstallment>>(
-                  future: _installmentsFuture,
-                  builder: (context, snapshot) {
-                    if (snapshot.connectionState ==
-                        ConnectionState.waiting) {
-                      return const Padding(
-                        padding: EdgeInsets.all(18),
-                        child: Center(
-                          child: CircularProgressIndicator(),
-                        ),
-                      );
-                    }
-
-                    if (snapshot.hasError) {
-                      return Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Text(
-                          'Unable to load installments: ${snapshot.error}',
-                          style: TextStyle(color: colors.error),
-                        ),
-                      );
-                    }
-
-                    final installments =
-                        snapshot.data ?? <RDInstallment>[];
-
-                    if (installments.isEmpty) {
-                      return const Padding(
-                        padding: EdgeInsets.all(12),
-                        child: Text('No installments found.'),
-                      );
-                    }
-
-                    final paidCount =
-                        installments.where((i) => i.isPaid).length;
-
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.only(
-                            top: 8,
-                            bottom: 12,
-                          ),
-                          child: Text(
-                            '$paidCount of ${installments.length} installments paid',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: colors.onSurfaceVariant,
-                            ),
-                          ),
-                        ),
-                        ...installments.map(
-                          (installment) => _InstallmentRow(
-                            installment: installment,
-                            money: widget.money,
-                            onToggle: () =>
-                                _changeInstallmentStatus(installment),
-                          ),
-                        ),
-                      ],
-                    );
-                  },
-                ),
+            if (deposit.isActive) ...[
+              const RecordAction(
+                value: 'closed',
+                label: DepositStrings.markClosed,
+                icon: Icons.do_not_disturb_on_outlined,
+              ),
+              const RecordAction(
+                value: 'premature',
+                label: DepositStrings.markPrematurelyClosed,
+                icon: Icons.lock_clock_outlined,
+              ),
             ],
-          ),
-        ],
-      ),
+            if (!deposit.isActive)
+              const RecordAction(
+                value: 'active',
+                label: DepositStrings.reopenActive,
+                icon: Icons.restart_alt_rounded,
+              ),
+            const RecordAction(
+              value: 'delete',
+              label: CommonStrings.delete,
+              icon: Icons.delete_outline,
+              isDestructive: true,
+              separatorBefore: true,
+            ),
+          ],
+          onSelected: (value) {
+            switch (value) {
+              case 'edit':
+                widget.onEdit();
+              case 'matured':
+                widget.onStatusChanged(RecurringDepositStatus.matured);
+              case 'closed':
+                widget.onStatusChanged(RecurringDepositStatus.closed);
+              case 'premature':
+                widget.onStatusChanged(
+                  RecurringDepositStatus.prematurelyClosed,
+                );
+              case 'active':
+                widget.onStatusChanged(RecurringDepositStatus.active);
+              case 'delete':
+                widget.onDelete();
+            }
+          },
+        ),
+      ],
     );
-  }
-
-  static String _formatDate(DateTime date) {
-    return '${date.day.toString().padLeft(2, '0')}/'
-        '${date.month.toString().padLeft(2, '0')}/'
-        '${date.year}';
   }
 }
 
-class _InstallmentRow extends StatelessWidget {
-  final RDInstallment installment;
-  final String Function(int) money;
-  final VoidCallback onToggle;
+class _InstallmentList extends StatelessWidget {
+  final Future<List<RDInstallment>>? future;
+  final ValueChanged<RDInstallment> onToggle;
 
-  const _InstallmentRow({
-    required this.installment,
-    required this.money,
+  const _InstallmentList({
+    required this.future,
     required this.onToggle,
   });
 
@@ -591,33 +407,130 @@ class _InstallmentRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
 
-    final status = installment.isPaid
-        ? 'Paid'
-        : installment.isMissed
-            ? 'Missed'
-            : 'Pending';
+    if (future == null) return const LoadingStateView(expand: false);
 
-    final statusColor = installment.isPaid
-        ? colors.primary
+    return FutureBuilder<List<RDInstallment>>(
+      future: future,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const LoadingStateView(expand: false);
+        }
+
+        if (snapshot.hasError) {
+          return ErrorStateView(
+            title: RecurringDepositStrings.installmentsLoadFailed,
+            detail: '${snapshot.error}',
+            expand: false,
+          );
+        }
+
+        final installments = snapshot.data ?? const <RDInstallment>[];
+
+        if (installments.isEmpty) {
+          return const EmptyState(
+            icon: Icons.receipt_long_outlined,
+            title: RecurringDepositStrings.noInstallments,
+            message: RecurringDepositStrings.noInstallmentsHint,
+            expand: false,
+          );
+        }
+
+        final paid = installments.where((i) => i.isPaid).length;
+        final missed = installments.where((i) => i.isMissed).length;
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 4, bottom: 10),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      RecurringDepositStrings.installmentProgress(
+                        paid,
+                        installments.length,
+                        missed,
+                      ),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: missed > 0
+                            ? colors.error
+                            : colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 120,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(3),
+                      child: LinearProgressIndicator(
+                        value: paid / installments.length,
+                        minHeight: 5,
+                        backgroundColor: colors.surfaceContainerHighest,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            for (final installment in installments)
+              _InstallmentRow(
+                installment: installment,
+                onToggle: () => onToggle(installment),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _InstallmentRow extends StatelessWidget {
+  final RDInstallment installment;
+  final VoidCallback onToggle;
+
+  const _InstallmentRow({
+    required this.installment,
+    required this.onToggle,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+
+    final (label, tone, icon) = installment.isPaid
+        ? (
+            RDInstallmentStatus.paid.label,
+            StatusTone.complete,
+            Icons.check_circle_outline,
+          )
         : installment.isMissed
-            ? colors.error
-            : colors.onSurfaceVariant;
+            ? (
+                RecurringDepositStrings.missed,
+                StatusTone.alert,
+                Icons.warning_amber_rounded,
+              )
+            : (
+                RDInstallmentStatus.pending.label,
+                StatusTone.closed,
+                Icons.schedule_outlined,
+              );
+
+    final accent = switch (tone) {
+      StatusTone.complete => colors.primary,
+      StatusTone.alert => colors.error,
+      _ => colors.onSurfaceVariant,
+    };
 
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 7),
+      padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
         children: [
-          Icon(
-            installment.isPaid
-                ? Icons.check_circle_outline
-                : installment.isMissed
-                    ? Icons.warning_amber_rounded
-                    : Icons.schedule_outlined,
-            size: 19,
-            color: statusColor,
-          ),
-          const SizedBox(width: 10),
+          Icon(icon, size: 19, color: accent),
+          const SizedBox(width: 12),
           Expanded(
+            flex: 3,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -630,7 +543,9 @@ class _InstallmentRow extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  'Due ${_formatDate(installment.dueDate)}',
+                  RecurringDepositStrings.installmentDue(
+                    DateTimeService.formatLong(installment.dueDate),
+                  ),
                   style: TextStyle(
                     fontSize: 11,
                     color: colors.onSurfaceVariant,
@@ -639,31 +554,30 @@ class _InstallmentRow extends StatelessWidget {
               ],
             ),
           ),
-          Text(
-            money(installment.amountDue),
-            style: const TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(width: 12),
-          SizedBox(
-            width: 76,
+          Expanded(
+            flex: 2,
             child: Text(
-              status,
+              Money.format(installment.amountDue),
               textAlign: TextAlign.end,
-              style: TextStyle(
-                fontSize: 11,
-                color: statusColor,
+              style: const TextStyle(
+                fontSize: 12,
                 fontWeight: FontWeight.w600,
               ),
             ),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 16),
+          SizedBox(
+            width: 74,
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: StatusBadge(label: label, tone: tone),
+            ),
+          ),
+          const SizedBox(width: 6),
           IconButton(
             tooltip: installment.isPaid
-                ? 'Mark as pending'
-                : 'Mark as paid',
+                ? RecurringDepositStrings.markPending
+                : RecurringDepositStrings.markPaid,
             visualDensity: VisualDensity.compact,
             onPressed: onToggle,
             icon: Icon(
@@ -672,118 +586,6 @@ class _InstallmentRow extends StatelessWidget {
                   : Icons.check_circle_outline,
               size: 19,
             ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  static String _formatDate(DateTime date) {
-    return '${date.day.toString().padLeft(2, '0')}/'
-        '${date.month.toString().padLeft(2, '0')}/'
-        '${date.year}';
-  }
-}
-
-class _RDInfoItem extends StatelessWidget {
-  final String label;
-  final String value;
-
-  const _RDInfoItem({
-    required this.label,
-    required this.value,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: 11,
-            color: colors.onSurfaceVariant,
-          ),
-        ),
-        const SizedBox(height: 2),
-        Text(
-          value,
-          style: const TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _RDStatusLabel extends StatelessWidget {
-  final String status;
-
-  const _RDStatusLabel({required this.status});
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: colors.secondaryContainer,
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Text(
-        status,
-        style: TextStyle(
-          fontSize: 10,
-          color: colors.onSecondaryContainer,
-          fontWeight: FontWeight.w600,
-        ),
-      ),
-    );
-  }
-}
-
-class _EmptyRecurringDepositsState extends StatelessWidget {
-  final VoidCallback onAdd;
-
-  const _EmptyRecurringDepositsState({required this.onAdd});
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            Icons.calendar_month_outlined,
-            size: 42,
-            color: colors.onSurfaceVariant,
-          ),
-          const SizedBox(height: 12),
-          const Text(
-            'No recurring deposits yet',
-            style: TextStyle(fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 5),
-          Text(
-            'Add your first recurring deposit to get started.',
-            style: TextStyle(
-              fontSize: 12,
-              color: colors.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: 16),
-          FilledButton.icon(
-            onPressed: onAdd,
-            icon: const Icon(Icons.add, size: 18),
-            label: const Text('Add Recurring Deposit'),
           ),
         ],
       ),

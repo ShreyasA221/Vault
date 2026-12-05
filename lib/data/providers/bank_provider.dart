@@ -5,25 +5,24 @@ import '../../database/database_provider.dart';
 import '../../models/app_bank.dart';
 import '../repositories/bank_repository.dart';
 
-final bankRepositoryProvider = Provider<BankRepository>((ref) {
-  final database = ref.watch(databaseProvider).requireValue;
+final bankRepositoryProvider = FutureProvider<BankRepository>((ref) async {
+  final database = await ref.watch(databaseProvider.future);
+
   return BankRepository(database);
 });
 
-final banksProvider =
-    AsyncNotifierProvider<BanksNotifier, List<Bank>>(
+final banksProvider = AsyncNotifierProvider<BanksNotifier, List<Bank>>(
   BanksNotifier.new,
 );
 
 class BanksNotifier extends AsyncNotifier<List<Bank>> {
-  BankRepository get _repository => ref.read(bankRepositoryProvider);
+  late BankRepository _repository;
 
   @override
   Future<List<Bank>> build() async {
-    final database = await ref.watch(databaseProvider.future);
-    final repository = BankRepository(database);
+    _repository = await ref.watch(bankRepositoryProvider.future);
 
-    return repository.getAllBanks();
+    return _repository.getAllBanks();
   }
 
   Future<void> addBank(Bank bank) async {
@@ -41,21 +40,12 @@ class BanksNotifier extends AsyncNotifier<List<Bank>> {
     await _refresh();
   }
 
-  Future<bool> isIfscInUse(
-    String ifscCode, {
-    int? excludeBankId,
-  }) {
-    return _repository.isIfscInUse(
-      ifscCode,
-      excludeBankId: excludeBankId,
-    );
+  Future<bool> isIfscInUse(String ifscCode, {int? excludeBankId}) {
+    return _repository.isIfscInUse(ifscCode, excludeBankId: excludeBankId);
   }
 
+  /// Re-reads the list, leaving the current data on screen while it loads.
   Future<void> _refresh() async {
-    state = const AsyncLoading();
-
-    state = await AsyncValue.guard(
-      () => _repository.getAllBanks(),
-    );
+    state = await AsyncValue.guard(_repository.getAllBanks);
   }
 }

@@ -13,7 +13,6 @@ class TopBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final isDark = theme.brightness == Brightness.dark;
 
     return Container(
       height: 76,
@@ -21,11 +20,7 @@ class TopBar extends StatelessWidget {
       decoration: BoxDecoration(
         color: theme.scaffoldBackgroundColor,
         border: Border(
-          bottom: BorderSide(
-            color: isDark
-                ? const Color(0xFF343A40)
-                : const Color(0xFFE8EAEC),
-          ),
+          bottom: BorderSide(color: colors.outlineVariant),
         ),
       ),
       child: Row(
@@ -37,14 +32,6 @@ class TopBar extends StatelessWidget {
               fontWeight: FontWeight.w600,
             ),
           ),
-          const Spacer(),
-          IconButton(
-            onPressed: () {},
-            icon: const Icon(Icons.search_rounded),
-            tooltip: 'Search',
-            color: colors.onSurfaceVariant,
-          ),
-          const SizedBox(width: 12),
         ],
       ),
     );
