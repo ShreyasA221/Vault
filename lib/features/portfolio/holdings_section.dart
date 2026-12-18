@@ -4,13 +4,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/services/date_time_service.dart';
 import '../../constants/app_strings.dart';
 import '../../models/app_bank.dart';
+import '../../app/services/investment_value.dart';
+import '../../data/providers/investments_provider.dart';
 import '../../models/fixed_deposit.dart';
+import '../../models/investment.dart';
+import '../investments/investment_editors.dart';
 import '../../models/recurring_deposit.dart';
 import '../../models/savings_account.dart';
 import '../../shared/app_card.dart';
 import '../../shared/money.dart';
 import '../../shared/record_card.dart';
 import '../../shared/record_editors.dart';
+import '../../shared/record_table.dart';
 import '../../shared/status_badge.dart';
 import '../../data/providers/account_balances_provider.dart';
 
@@ -105,6 +110,7 @@ class AccountHoldingRow extends ConsumerWidget {
 
     return _HoldingRow(
       title: account.accountName,
+      notes: account.notes,
       subtitle: CommonStrings.joinDetails([
         bank?.shortName ?? DepositStrings.unknownBank,
         account.maskedAccountNumber,
@@ -167,6 +173,7 @@ class FixedDepositHoldingRow extends ConsumerWidget {
 
     return _HoldingRow(
       title: deposit.fdName,
+      notes: deposit.notes,
       subtitle: CommonStrings.joinDetails([
         bank?.shortName ?? DepositStrings.unknownBank,
         '${deposit.interestRate.toStringAsFixed(2)}%',
@@ -184,6 +191,12 @@ class FixedDepositHoldingRow extends ConsumerWidget {
           label: CommonStrings.edit,
           icon: Icons.edit_outlined,
         ),
+        if (deposit.status != FixedDepositStatus.prematurelyClosed)
+          const RecordAction(
+            value: 'renew',
+            label: FixedDepositStrings.renew,
+            icon: Icons.autorenew_rounded,
+          ),
         if (deposit.isActive)
           const RecordAction(
             value: 'matured',
@@ -206,6 +219,7 @@ class FixedDepositHoldingRow extends ConsumerWidget {
       ],
       onSelected: (value) => switch (value) {
         'edit' => editFixedDeposit(context, ref, deposit: deposit),
+        'renew' => renewFixedDeposit(context, ref, deposit),
         'matured' => changeFixedDepositStatus(
             context,
             ref,
@@ -248,6 +262,7 @@ class RecurringDepositHoldingRow extends ConsumerWidget {
 
     return _HoldingRow(
       title: deposit.rdName,
+      notes: deposit.notes,
       subtitle: CommonStrings.joinDetails([
         bank?.shortName ?? DepositStrings.unknownBank,
         '${deposit.interestRate.toStringAsFixed(2)}%',
@@ -306,10 +321,64 @@ class RecurringDepositHoldingRow extends ConsumerWidget {
   }
 }
 
+/// One PPF, EPF, policy or piece of gold or silver.
+class InvestmentHoldingRow extends ConsumerWidget {
+  final Investment investment;
+
+  const InvestmentHoldingRow({super.key, required this.investment});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final i = investment;
+    final rates = ref.watch(metalRatesProvider).value ?? const MetalRates();
+
+    return _HoldingRow(
+      title: i.name,
+      notes: i.notes,
+      subtitle: CommonStrings.joinDetails([
+        i.kind == InvestmentKind.metal
+            ? '${i.metal?.label ?? ''} ${i.purity?.databaseValue ?? ''}'
+            : i.kind.label,
+        if (i.institution != null) i.institution!,
+        if (i.weightGrams != null) InvestmentStrings.grams(i.weightGrams!),
+        if (i.maturityDate != null)
+          DepositStrings.maturesOn(DateTimeService.formatLong(i.maturityDate!)),
+      ]),
+      amount: InvestmentValue.worth(i, rates),
+      badge: StatusBadge(
+        label: i.status.label,
+        tone: i.isActive ? StatusTone.active : StatusTone.closed,
+      ),
+      actions: [
+        const RecordAction(
+          value: 'edit',
+          label: CommonStrings.edit,
+          icon: Icons.edit_outlined,
+        ),
+        const RecordAction(
+          value: 'delete',
+          label: CommonStrings.delete,
+          icon: Icons.delete_outline,
+          isDestructive: true,
+          separatorBefore: true,
+        ),
+      ],
+      onSelected: (value) => switch (value) {
+        'edit' => editInvestment(context, ref, investment: i),
+        _ => removeInvestment(context, ref, i),
+      },
+      onTap: () => editInvestment(context, ref, investment: i),
+    );
+  }
+}
+
 /// The shared line: name, where it sits, what it holds, and its actions.
 class _HoldingRow extends StatelessWidget {
   final String title;
   final String subtitle;
+
+  /// Shown as a note marker beside the title, in full on hover.
+  final String? notes;
 
   /// `null` renders [amountMissing] instead of a figure.
   final int? amount;
@@ -324,6 +393,7 @@ class _HoldingRow extends StatelessWidget {
   const _HoldingRow({
     required this.title,
     required this.subtitle,
+    this.notes,
     required this.amount,
     this.amountMissing,
     required this.badge,
@@ -349,14 +419,24 @@ class _HoldingRow extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                    ),
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      if (notes?.trim().isNotEmpty == true) ...[
+                        const SizedBox(width: 10),
+                        Flexible(child: NotesCell(notes)),
+                      ],
+                    ],
                   ),
                   const SizedBox(height: 3),
                   Text(

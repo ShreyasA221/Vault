@@ -93,6 +93,11 @@ class FixedDeposit {
   final bool autoRenewal;
 
   final FixedDepositStatus status;
+
+  /// The day a prematurely closed deposit was actually closed. Interest
+  /// estimates stop here instead of at [maturityDate].
+  final DateTime? closedOn;
+
   final String? notes;
 
   final String createdAt;
@@ -113,6 +118,7 @@ class FixedDeposit {
     this.linkedSavingsAccountId,
     this.autoRenewal = false,
     this.status = FixedDepositStatus.active,
+    this.closedOn,
     this.notes,
     required this.createdAt,
     required this.updatedAt,
@@ -121,6 +127,20 @@ class FixedDeposit {
   bool get isActive => status == FixedDepositStatus.active;
 
   bool get isMatured => status == FixedDepositStatus.matured;
+
+  /// The last day this deposit earns interest: its closing date when it was
+  /// closed early, its maturity date otherwise.
+  DateTime get interestEndDate {
+    final closed = closedOn;
+
+    if (status == FixedDepositStatus.prematurelyClosed &&
+        closed != null &&
+        closed.isBefore(maturityDate)) {
+      return closed;
+    }
+
+    return maturityDate;
+  }
 
   factory FixedDeposit.fromMap(Map<String, dynamic> map) {
     return FixedDeposit(
@@ -145,6 +165,7 @@ class FixedDeposit {
       status: FixedDepositStatus.fromDatabase(
         map['status'] as String,
       ),
+      closedOn: DateTimeService.parse(map['closed_on'] as String?),
       notes: map['notes'] as String?,
       createdAt: map['created_at'] as String,
       updatedAt: map['updated_at'] as String,
@@ -166,6 +187,7 @@ class FixedDeposit {
       'linked_savings_account_id': linkedSavingsAccountId,
       'auto_renewal': autoRenewal ? 1 : 0,
       'status': status.databaseValue,
+      'closed_on': DateTimeService.storeNullable(closedOn),
       'notes': notes,
       'created_at': createdAt,
       'updated_at': updatedAt,

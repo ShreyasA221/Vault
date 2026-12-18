@@ -8,15 +8,21 @@ import '../../data/providers/user_providers.dart';
 import '../../models/savings_account.dart';
 import '../../shared/feedback.dart';
 import '../../shared/form_dialog.dart';
-import '../../shared/vault_dropdown.dart';
+import '../../shared/form_memory.dart';
+import '../../shared/money.dart';
+import '../../shared/record_editors.dart';
 
 class SavingsAccountFormResult {
   final SavingsAccount account;
   final List<int> holderIds;
 
+  /// The user chose "Save & add another".
+  final bool addAnother;
+
   const SavingsAccountFormResult({
     required this.account,
     required this.holderIds,
+    this.addAnother = false,
   });
 }
 
@@ -50,6 +56,9 @@ class _SavingsAccountFormDialogState
   SavingsAccountType _accountType = SavingsAccountType.savings;
   DateTime? _openedOn;
 
+  /// New records take the last bank and holders once the lists load.
+  late bool _defaultsApplied;
+
   bool get _isEditing => widget.account != null;
 
   @override
@@ -77,6 +86,7 @@ class _SavingsAccountFormDialogState
     _openedOn = account?.openedOn;
 
     _selectedHolderIds = widget.initialHolderIds.toSet();
+    _defaultsApplied = account != null;
   }
 
   @override
@@ -98,22 +108,19 @@ class _SavingsAccountFormDialogState
     });
   }
 
-  Future<void> _selectOpeningDate() async {
-    final today = DateTimeService.today();
+  Future<void> _addBank() async {
+    final id = await editBank(context, ref);
 
-    final selected = await showDatePicker(
-      context: context,
-      initialDate: _openedOn ?? today,
-      firstDate: DateTime(1900),
-      lastDate: today,
-    );
-
-    if (selected != null) {
-      setState(() => _openedOn = selected);
-    }
+    if (id != null && mounted) setState(() => _selectedBankId = id);
   }
 
-  void _save() {
+  Future<void> _addMember() async {
+    final id = await addFamilyMember(context, ref);
+
+    if (id != null && mounted) _toggleHolder(id, true);
+  }
+
+  void _save({bool addAnother = false}) {
     if (!_formKey.currentState!.validate()) return;
     if (_selectedBankId == null) return;
 
@@ -123,10 +130,28 @@ class _SavingsAccountFormDialogState
     }
 
     final now = DateTimeService.timestamp();
+    final number = _accountNumberController.text.trim();
+
+    // A name is optional: one is made from the bank, type and last digits.
+    final bank = ref
+        .read(banksProvider)
+        .value
+        ?.where((bank) => bank.id == _selectedBankId)
+        .firstOrNull;
+    final typedName = _accountNameController.text.trim();
+    final lastDigits =
+        number.length > 4 ? number.substring(number.length - 4) : number;
+    final name = typedName.isNotEmpty
+        ? typedName
+        : AccountStrings.defaultName(
+            bank?.shortName ?? '',
+            _accountType.label,
+            lastDigits,
+          );
 
     final account = SavingsAccount(
       id: widget.account?.id,
-      accountName: _accountNameController.text.trim(),
+      accountName: name,
       bankId: _selectedBankId!,
       accountNumber: _accountNumberController.text.trim(),
       accountType: _accountType,
@@ -135,7 +160,7 @@ class _SavingsAccountFormDialogState
       status: widget.account?.status ?? SavingsAccountStatus.active,
       interestRate: _interestRateController.text.trim().isEmpty
           ? null
-          : double.parse(_interestRateController.text.trim()),
+          : Money.parseRate(_interestRateController.text),
       notes: _notesController.text.trim().isEmpty
           ? null
           : _notesController.text.trim(),
@@ -147,6 +172,7 @@ class _SavingsAccountFormDialogState
       SavingsAccountFormResult(
         account: account,
         holderIds: _selectedHolderIds.toList(),
+        addAnother: addAnother,
       ),
     );
   }
@@ -154,11 +180,7 @@ class _SavingsAccountFormDialogState
   String? _validateInterestRate(String? value) {
     if (value == null || value.trim().isEmpty) return null;
 
-    final rate = double.tryParse(value.trim());
-
-    return rate == null || rate < 0 || rate > 100
-        ? DepositStrings.invalidRate
-        : null;
+    return Money.parseRate(value) == null ? DepositStrings.invalidRate : null;
   }
 
   @override
@@ -176,59 +198,41 @@ class _SavingsAccountFormDialogState
       );
     }
 
+    if (!_defaultsApplied) {
+      _defaultsApplied = true;
+      _selectedBankId ??= FormMemory.defaultBank(
+        banks.where((bank) => bank.id != null).map((bank) => bank.id!),
+      );
+
+      if (_selectedHolderIds.isEmpty) {
+        _selectedHolderIds.addAll(
+          FormMemory.defaultHolders(users.map((user) => user.id)),
+        );
+      }
+    }
+
     return FormDialogShell(
       title: _isEditing ? AccountStrings.editTitle : AccountStrings.addTitle,
       description: AccountStrings.formDescription,
       onCancel: () => Navigator.of(context).pop(),
       onSubmit: _save,
+      onSubmitAndAddAnother:
+          _isEditing ? null : () => _save(addAnother: true),
       submitLabel:
           _isEditing ? CommonStrings.saveChanges : AccountStrings.addSubmit,
       formKey: _formKey,
       children: [
-        TextFormField(
-          controller: _accountNameController,
-          textCapitalization: TextCapitalization.words,
-          decoration: const InputDecoration(
-            labelText: AccountStrings.accountName,
-            prefixIcon: Icon(Icons.badge_outlined, size: 19),
-          ),
-          validator: (value) => value == null || value.trim().isEmpty
-              ? FormStrings.required(AccountStrings.accountName)
-              : null,
-        ),
-        FormRow(
-          children: [
-            VaultDropdownField<int>(
-              initialValue: _selectedBankId,
-              decoration: const InputDecoration(
-                labelText: DepositStrings.bank,
-                prefixIcon: Icon(Icons.account_balance_outlined, size: 19),
-              ),
-              items: banks
-                  .where((bank) => bank.id != null)
-                  .map(
-                    (bank) => VaultDropdownItem(
-                      value: bank.id!,
-                      label: '${bank.shortName} - ${bank.branchName}',
-                    ),
-                  )
-                  .toList(),
-              onChanged: (value) => setState(() => _selectedBankId = value),
-              validator: (value) =>
-                  value == null ? DepositStrings.selectBank : null,
-            ),
-            ChoiceFormField<SavingsAccountType>(
-              label: AccountStrings.accountType,
-              value: _accountType,
-              options: SavingsAccountType.options,
-              onChanged: (value) => setState(() => _accountType = value),
-            ),
-          ],
+        BankPickerField(
+          banks: banks,
+          value: _selectedBankId,
+          onChanged: (value) => setState(() => _selectedBankId = value),
+          onAddBank: _addBank,
         ),
         FormRow(
           children: [
             TextFormField(
               controller: _accountNumberController,
+              autofocus: !_isEditing,
               decoration: const InputDecoration(
                 labelText: AccountStrings.accountNumber,
                 prefixIcon: Icon(Icons.numbers_rounded, size: 19),
@@ -236,6 +240,32 @@ class _SavingsAccountFormDialogState
               validator: (value) => value == null || value.trim().isEmpty
                   ? FormStrings.required(AccountStrings.accountNumber)
                   : null,
+            ),
+            ChoiceFormField<SavingsAccountType>(
+              label: AccountStrings.accountType,
+              value: _accountType,
+              options: SavingsAccountType.optionsFor(_accountType),
+              onChanged: (value) => setState(() => _accountType = value),
+            ),
+          ],
+        ),
+        HolderSelector(
+          label: AccountStrings.accountHolders,
+          users: users,
+          selectedIds: _selectedHolderIds,
+          onChanged: _toggleHolder,
+          onAddMember: _addMember,
+        ),
+        FormRow(
+          children: [
+            TextFormField(
+              controller: _accountNameController,
+              textCapitalization: TextCapitalization.words,
+              decoration: const InputDecoration(
+                labelText: AccountStrings.accountName,
+                hintText: FormStrings.nameOptionalHint,
+                prefixIcon: Icon(Icons.badge_outlined, size: 19),
+              ),
             ),
             TextFormField(
               controller: _interestRateController,
@@ -254,18 +284,13 @@ class _SavingsAccountFormDialogState
         DateFormField(
           label: AccountStrings.openedOn,
           value: _openedOn,
-          placeholder: CommonStrings.optional,
-          onTap: _selectOpeningDate,
-        ),
-        HolderSelector(
-          label: AccountStrings.accountHolders,
-          users: users,
-          selectedIds: _selectedHolderIds,
-          onChanged: _toggleHolder,
+          hintText: CommonStrings.optional,
+          lastDate: DateTimeService.today(),
+          onChanged: (value) => setState(() => _openedOn = value),
         ),
         TextFormField(
           controller: _notesController,
-          maxLines: 3,
+          maxLines: 2,
           textCapitalization: TextCapitalization.sentences,
           decoration: const InputDecoration(
             labelText: CommonStrings.notes,

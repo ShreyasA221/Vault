@@ -51,7 +51,10 @@ class SortState<T> {
   }
 }
 
-/// The bar above a list: a count, an optional filter switch, and sorting.
+void _ignoreSort(Object? _) {}
+
+/// The bar above a list: search, a count, an optional filter switch, and
+/// sorting.
 class ListToolbar<T> extends StatelessWidget {
   /// e.g. `8 deposits` + `6 active`.
   final String summary;
@@ -59,6 +62,10 @@ class ListToolbar<T> extends StatelessWidget {
   final List<SortOption<T>> sortOptions;
   final SortState<T> sortState;
   final ValueChanged<SortState<T>> onSortChanged;
+
+  /// Shows a search box when supplied.
+  final ValueChanged<String>? onSearchChanged;
+  final String searchHint;
 
   /// Shows a switch when all three filter values are supplied.
   final String? filterLabel;
@@ -68,9 +75,11 @@ class ListToolbar<T> extends StatelessWidget {
   const ListToolbar({
     super.key,
     required this.summary,
-    required this.sortOptions,
-    required this.sortState,
-    required this.onSortChanged,
+    this.sortOptions = const [],
+    this.sortState = const SortState(),
+    this.onSortChanged = _ignoreSort,
+    this.onSearchChanged,
+    this.searchHint = CommonStrings.search,
     this.filterLabel,
     this.filterValue,
     this.onFilterChanged,
@@ -88,6 +97,23 @@ class ListToolbar<T> extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 14),
       child: Row(
         children: [
+          if (onSearchChanged != null) ...[
+            SizedBox(
+              width: 280,
+              height: 36,
+              child: TextField(
+                onChanged: onSearchChanged,
+                style: const TextStyle(fontSize: 13),
+                decoration: InputDecoration(
+                  isDense: true,
+                  hintText: searchHint,
+                  prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                  contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                ),
+              ),
+            ),
+            const SizedBox(width: 16),
+          ],
           Expanded(
             child: Text(
               summary,

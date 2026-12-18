@@ -1,26 +1,62 @@
-
 import 'dart:io';
 
 import 'package:path/path.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../../models/backup_entry.dart';
 import 'date_time_service.dart';
 import 'logger_service.dart';
 
+/// Thrown when a file offered for restore is not a usable Vault database.
+class InvalidBackupException implements Exception {
+  final String message;
+
+  const InvalidBackupException(this.message);
+
+  @override
+  String toString() => message;
+}
+
 /// Copies the Vault database to a rotating set of backup files, and restores
 /// the database from one of them.
 ///
-/// The service only ever copies files. It never opens the database, so every
-/// call must be made while the database is closed — see
-/// `DatabaseService.database` for the launch backup and
-/// `BackupsNotifier.restore` for the restore path.
+/// Backups of a closed database are plain file copies. A backup taken while
+/// the app is running is made with `VACUUM INTO` on the live connection
+/// instead, which SQLite guarantees to be a consistent snapshot even if a
+/// write is in flight.
+///
+/// Restoring must happen while the database is closed: see
+/// `BackupsNotifier.restore`.
 class BackupService {
-  /// How many backups are kept. The oldest are deleted beyond this count.
-  static const int maxBackups = 5;
+  /// How many backups of each kind are kept. Kinds are counted separately,
+  /// so pressing "Back up now" repeatedly can never push the daily automatic
+  /// backups out, and a restore can never push out the backup it restores.
+  static const Map<BackupKind, int> retention = {
+    BackupKind.launch: 7,
+    BackupKind.manual: 5,
+    BackupKind.preRestore: 3,
+  };
 
-  /// An automatic backup is taken at most once per calendar day, so that five
-  /// slots cover five days of history instead of five launches in one evening.
+  /// How many daily automatic backups are kept, for the settings text.
+  static int get maxBackups => retention[BackupKind.launch]!;
+
+  /// An automatic backup is taken at most once per calendar day, so the
+  /// automatic slots cover a week of history instead of a few launches.
   static const bool throttleLaunchBackupToOncePerDay = true;
+
+  /// The newest schema version this build can open. A backup from a newer
+  /// version of Vault is refused rather than silently downgraded.
+  final int maxSchemaVersion;
+
+  /// Tables every Vault database has, used to recognise one.
+  static const List<String> _requiredTables = [
+    'app_users',
+    'banks',
+    'savings_accounts',
+    'fixed_deposits',
+    'recurring_deposits',
+    'rd_installments',
+  ];
 
   static const String _filePrefix = 'vault';
   static const String _fileExtension = '.db';
@@ -31,6 +67,7 @@ class BackupService {
   const BackupService({
     required this.databasePath,
     required this.backupDirectoryPath,
+    required this.maxSchemaVersion,
   });
 
   // ---------------------------------------------------------
@@ -49,20 +86,31 @@ class BackupService {
       if (item is! File) continue;
       if (extension(item.path) != _fileExtension) continue;
 
-      final entry = await _describe(item);
-
-      if (entry != null) entries.add(entry);
+      entries.add(await _describe(item));
     }
 
     entries.sort((a, b) {
       final byDate = b.createdAt.compareTo(a.createdAt);
 
       // Timestamps only reach second precision, so the sequence suffix in the
-      // file name decides the order within a second.
-      return byDate != 0 ? byDate : b.fileName.compareTo(a.fileName);
+      // file name decides the order within a second. It is compared as a
+      // number: as text, "x-2.db" sorts before "x.db" and "-10" before "-9".
+      if (byDate != 0) return byDate;
+
+      final bySequence = _sequenceOf(b.fileName) - _sequenceOf(a.fileName);
+
+      return bySequence != 0 ? bySequence : b.fileName.compareTo(a.fileName);
     });
 
     return entries;
+  }
+
+  static int _sequenceOf(String fileName) {
+    final match = _fileNamePattern.firstMatch(
+      basenameWithoutExtension(fileName),
+    );
+
+    return int.tryParse(match?.group(3) ?? '') ?? 1;
   }
 
   /// Total bytes used by all backups.
@@ -76,15 +124,19 @@ class BackupService {
   // CREATE
   // ---------------------------------------------------------
 
-  /// Backs up the database, then prunes older backups beyond [maxBackups].
+  /// Backs up the database, then prunes older backups of the same kind.
+  ///
+  /// Pass [liveDatabase] when the database is open: the copy is then taken
+  /// through SQLite rather than by copying the file underneath it. Paths in
+  /// [protect] are never pruned.
   ///
   /// Returns null when there is no database to copy yet.
   Future<BackupEntry?> createBackup({
     BackupKind kind = BackupKind.manual,
+    Database? liveDatabase,
+    Set<String> protect = const {},
   }) async {
-    final source = File(databasePath);
-
-    if (!await source.exists()) {
+    if (liveDatabase == null && !await File(databasePath).exists()) {
       LoggerService.info('No database to back up yet');
       return null;
     }
@@ -97,22 +149,23 @@ class BackupService {
 
     final target = await _freeFileFor(kind, DateTimeService.now());
 
-    await source.copy(target.path);
+    await _copyDatabase(target.path, liveDatabase: liveDatabase);
 
     LoggerService.info('Backup created: ${basename(target.path)}');
 
-    await prune();
+    await prune(protect: protect);
 
     return _describe(target);
   }
 
   /// The automatic backup taken when the app starts.
   ///
-  /// Skips silently when a backup already exists for today, and never throws —
-  /// a failed backup must not stop the app from opening.
+  /// Skips silently when an automatic backup already exists for today, and
+  /// never throws: a failed backup must not stop the app from opening.
   Future<BackupEntry?> runLaunchBackup() async {
     try {
-      if (throttleLaunchBackupToOncePerDay && await _hasBackupFromToday()) {
+      if (throttleLaunchBackupToOncePerDay &&
+          await _hasLaunchBackupFromToday()) {
         LoggerService.info('Launch backup skipped: already backed up today');
         return null;
       }
@@ -124,32 +177,155 @@ class BackupService {
     }
   }
 
+  /// Writes a copy of the database to [destinationPath], outside the backup
+  /// folder: a USB stick or another drive, so one disk failure cannot take
+  /// the database and every backup with it.
+  Future<void> exportTo(
+    String destinationPath, {
+    required Database liveDatabase,
+  }) async {
+    final destination = File(destinationPath);
+
+    // VACUUM INTO refuses to overwrite, and the user has already confirmed
+    // the overwrite in the save dialog.
+    if (await destination.exists()) await destination.delete();
+
+    await _copyDatabase(destinationPath, liveDatabase: liveDatabase);
+
+    await validate(destinationPath);
+
+    LoggerService.info('Database exported to $destinationPath');
+  }
+
+  /// Copies an external backup file, such as one made by [exportTo], into the
+  /// backup folder so it can be restored like any other backup.
+  ///
+  /// The file is checked first, so a wrong or damaged file is refused here.
+  Future<BackupEntry> importFile(String sourcePath) async {
+    await validate(sourcePath);
+
+    final directory = Directory(backupDirectoryPath);
+
+    if (!await directory.exists()) {
+      await directory.create(recursive: true);
+    }
+
+    final target = await _freeFileFor(BackupKind.manual, DateTimeService.now());
+
+    await File(sourcePath).copy(target.path);
+
+    LoggerService.info('Imported backup from $sourcePath');
+
+    // The imported file is about to be restored, so it must survive pruning.
+    await prune(protect: {target.path});
+
+    return _describe(target);
+  }
+
+  // ---------------------------------------------------------
+  // VALIDATE
+  // ---------------------------------------------------------
+
+  /// Checks that [path] is an intact Vault database this build can open.
+  ///
+  /// Throws [InvalidBackupException] describing what is wrong.
+  Future<void> validate(String path) async {
+    if (!await File(path).exists()) {
+      throw const InvalidBackupException('The backup file is missing.');
+    }
+
+    Database? db;
+
+    try {
+      db = await databaseFactory.openDatabase(
+        path,
+        options: OpenDatabaseOptions(readOnly: true, singleInstance: false),
+      );
+
+      final integrity = await db.rawQuery('PRAGMA integrity_check');
+      final verdict = integrity.isEmpty ? null : integrity.first.values.first;
+
+      if (verdict != 'ok') {
+        throw InvalidBackupException(
+          'The backup file is damaged ($verdict).',
+        );
+      }
+
+      final version = await db.getVersion();
+
+      if (version < 1) {
+        throw const InvalidBackupException(
+          'The file is not a Vault database.',
+        );
+      }
+
+      if (version > maxSchemaVersion) {
+        throw const InvalidBackupException(
+          'The backup was made by a newer version of Vault.',
+        );
+      }
+
+      final tables = (await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type = 'table'",
+      ))
+          .map((row) => row['name'])
+          .toSet();
+
+      if (!_requiredTables.every(tables.contains)) {
+        throw const InvalidBackupException(
+          'The file is not a Vault database.',
+        );
+      }
+    } on InvalidBackupException {
+      rethrow;
+    } on DatabaseException catch (e) {
+      throw InvalidBackupException('The backup file cannot be read: $e');
+    } finally {
+      await db?.close();
+    }
+  }
+
   // ---------------------------------------------------------
   // RESTORE
   // ---------------------------------------------------------
 
   /// Replaces the database with [entry].
   ///
-  /// The current database is copied to a [BackupKind.preRestore] backup first,
-  /// which is returned so the caller can offer an undo. The database must be
-  /// closed before this is called.
+  /// The backup is validated first, and the current database is copied to a
+  /// [BackupKind.preRestore] backup, which is returned so the caller can undo
+  /// or roll back. The database must be closed before this is called.
   Future<BackupEntry?> restore(BackupEntry entry) async {
-    final source = File(entry.path);
+    await validate(entry.path);
 
-    if (!await source.exists()) {
-      throw FileSystemException('Backup file is missing', entry.path);
-    }
+    // The entry being restored is protected from the pruning that creating
+    // the safety copy triggers.
+    final safetyCopy = await createBackup(
+      kind: BackupKind.preRestore,
+      protect: {entry.path},
+    );
 
-    final safetyCopy = await createBackup(kind: BackupKind.preRestore);
-
-    // A stale write-ahead log would be replayed over the restored file.
-    await _deleteSidecarFiles();
-
-    await source.copy(databasePath);
+    await replaceDatabaseWith(entry.path);
 
     LoggerService.info('Database restored from ${entry.fileName}');
 
     return safetyCopy;
+  }
+
+  /// Swaps the database file for a copy of [sourcePath].
+  ///
+  /// The copy is written next to the database and then renamed over it, so
+  /// a failure part way through leaves the original untouched.
+  Future<void> replaceDatabaseWith(String sourcePath) async {
+    final staging = File('$databasePath.restoring');
+
+    if (await staging.exists()) await staging.delete();
+
+    await File(sourcePath).copy(staging.path);
+
+    // A stale journal would be replayed over the restored file.
+    await _deleteSidecarFiles();
+
+    await staging.rename(databasePath);
   }
 
   // ---------------------------------------------------------
@@ -165,21 +341,32 @@ class BackupService {
     }
   }
 
-  /// Deletes the oldest backups beyond [maxBackups]. Returns how many went.
-  Future<int> prune() async {
+  /// Deletes the oldest backups of each kind beyond its [retention], never
+  /// touching a path in [protect]. Returns how many went.
+  Future<int> prune({Set<String> protect = const {}}) async {
     final backups = await listBackups();
 
-    if (backups.length <= maxBackups) return 0;
+    var removed = 0;
 
-    final expired = backups.sublist(maxBackups);
+    for (final kind in BackupKind.values) {
+      final ofKind = backups
+          .where((entry) => entry.kind == kind)
+          .where((entry) => !protect.contains(entry.path))
+          .toList();
 
-    for (final entry in expired) {
-      await delete(entry);
+      final keep = retention[kind]!;
+
+      if (ofKind.length <= keep) continue;
+
+      for (final entry in ofKind.sublist(keep)) {
+        await delete(entry);
+        removed++;
+      }
     }
 
-    LoggerService.info('Pruned ${expired.length} old backup(s)');
+    if (removed > 0) LoggerService.info('Pruned $removed old backup(s)');
 
-    return expired.length;
+    return removed;
   }
 
   // ---------------------------------------------------------
@@ -205,13 +392,49 @@ class BackupService {
         '${DateTimeService.fileStamp(createdAt)}$suffix$_fileExtension';
   }
 
+  /// Suggested file name for an export, e.g. `vault_export_2026-12-18.db`.
+  static String exportFileName() =>
+      '${_filePrefix}_export_${DateTimeService.dateString()}$_fileExtension';
+
+  Future<void> _copyDatabase(
+    String targetPath, {
+    Database? liveDatabase,
+  }) async {
+    if (liveDatabase != null) {
+      await liveDatabase.execute('VACUUM INTO ?', [targetPath]);
+    } else {
+      await File(databasePath).copy(targetPath);
+    }
+  }
+
   /// Picks a file name that is not taken yet.
   ///
   /// Timestamps are only accurate to the second, so two backups made in quick
   /// succession would otherwise overwrite one another. That matters most for
   /// the copy taken just before a restore.
+  ///
+  /// Numbering continues past the highest sequence already used for this
+  /// second rather than filling gaps: pruning can free the lowest name, and
+  /// reusing it would give the newest backup the name that sorts oldest.
   Future<File> _freeFileFor(BackupKind kind, DateTime createdAt) async {
-    for (var sequence = 1; sequence < 1000; sequence++) {
+    final stem = basenameWithoutExtension(_buildFileName(kind, createdAt));
+    var highest = 0;
+
+    final directory = Directory(backupDirectoryPath);
+
+    if (await directory.exists()) {
+      await for (final item in directory.list(followLinks: false)) {
+        final name = basenameWithoutExtension(item.path);
+
+        if (name == stem || name.startsWith('$stem-')) {
+          final sequence = _sequenceOf(basename(item.path));
+
+          if (sequence > highest) highest = sequence;
+        }
+      }
+    }
+
+    for (var sequence = highest + 1; sequence < highest + 1000; sequence++) {
       final candidate = File(
         join(backupDirectoryPath, _buildFileName(kind, createdAt, sequence)),
       );
@@ -225,12 +448,14 @@ class BackupService {
     );
   }
 
-  Future<bool> _hasBackupFromToday() async {
+  Future<bool> _hasLaunchBackupFromToday() async {
     final backups = await listBackups();
     final today = DateTimeService.today();
 
     return backups.any(
-      (entry) => DateTimeService.isSameDate(entry.createdAt, today),
+      (entry) =>
+          entry.kind == BackupKind.launch &&
+          DateTimeService.isSameDate(entry.createdAt, today),
     );
   }
 
@@ -246,7 +471,7 @@ class BackupService {
 
   /// Reads a backup file's metadata, preferring the timestamp encoded in the
   /// file name and falling back to the file's modified time.
-  Future<BackupEntry?> _describe(File file) async {
+  Future<BackupEntry> _describe(File file) async {
     final stat = await file.stat();
     final match = _fileNamePattern.firstMatch(
       basenameWithoutExtension(file.path),

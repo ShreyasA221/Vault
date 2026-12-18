@@ -4,6 +4,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../constants/app_strings.dart';
 import '../../app/providers/theme_provider.dart';
+import '../../app/services/date_time_service.dart';
+import '../../data/providers/investments_provider.dart';
+import '../../models/investment.dart';
+import '../../shared/money.dart';
+import '../investments/investment_editors.dart';
 import 'backup_section.dart';
 import 'settings_card.dart';
 
@@ -20,6 +25,8 @@ class SettingsPage extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _AppearanceSection(),
+            SizedBox(height: 18),
+            _MetalRatesSection(),
             SizedBox(height: 18),
             BackupSection(),
             SizedBox(height: 18),
@@ -72,6 +79,56 @@ class _AppearanceSection extends ConsumerWidget {
               ref.read(themeModeProvider.notifier).setTheme(value.first);
             },
           ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MetalRatesSection extends ConsumerWidget {
+  const _MetalRatesSection();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final rates = ref.watch(metalRatesProvider).value ?? const MetalRates();
+    final updated = rates.updatedOn;
+
+    String rate(int? paise) => paise == null
+        ? InvestmentStrings.ratesNotSet
+        : '${Money.format(paise)} / g';
+
+    return SettingsCard(
+      title: InvestmentStrings.rates,
+      description: InvestmentStrings.ratesHint,
+      trailing: OutlinedButton.icon(
+        onPressed: () => editMetalRates(context, ref),
+        icon: const Icon(Icons.edit_outlined, size: 18),
+        label: const Text(CommonStrings.edit),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _AboutRow(
+            label: Metal.gold.label,
+            value: rate(rates.goldPerGram),
+          ),
+          const SizedBox(height: 10),
+          _AboutRow(
+            label: Metal.silver.label,
+            value: rate(rates.silverPerGram),
+          ),
+          if (updated != null) ...[
+            const SizedBox(height: 10),
+            Text(
+              InvestmentStrings.ratesUpdated(
+                DateTimeService.formatLong(updated),
+              ),
+              style: TextStyle(
+                fontSize: 11,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
         ],
       ),
     );

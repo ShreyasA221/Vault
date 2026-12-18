@@ -12,6 +12,7 @@ import 'settings/settings_page.dart';
 import 'recurring_deposits/recurring_deposits_page.dart';
 import 'portfolio/portfolio_page.dart';
 import 'fixed_deposits/fixed_deposits_page.dart';
+import 'investments/investments_page.dart';
 
 class AppFeatures {
   static const List<AppFeature> all = [
@@ -53,13 +54,22 @@ class AppFeatures {
       sortOrder: 4,
     ),
     AppFeature(
+      id: AppFeatureId.investments,
+      group: AppFeatureGroup.workspace,
+      title: NavStrings.investments,
+      icon: Icons.savings_outlined,
+      selectedIcon: Icons.savings_rounded,
+      page: InvestmentsPage(),
+      sortOrder: 5,
+    ),
+    AppFeature(
       id: AppFeatureId.portfolio,
       group: AppFeatureGroup.workspace,
       title: NavStrings.portfolio,
       icon: Icons.pie_chart_outline_rounded,
       selectedIcon: Icons.pie_chart_rounded,
       page: PortfolioPage(),
-      sortOrder: 5,
+      sortOrder: 6,
     ),
 
     // Settings

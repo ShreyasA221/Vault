@@ -25,9 +25,11 @@ class BanksNotifier extends AsyncNotifier<List<Bank>> {
     return _repository.getAllBanks();
   }
 
-  Future<void> addBank(Bank bank) async {
-    await _repository.insertBank(bank);
+  /// Saves a new bank and returns its id.
+  Future<int> addBank(Bank bank) async {
+    final id = await _repository.insertBank(bank);
     await _refresh();
+    return id;
   }
 
   Future<void> updateBank(Bank bank) async {

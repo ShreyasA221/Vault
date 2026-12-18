@@ -5,50 +5,19 @@ import '../../app/services/date_time_service.dart';
 import '../../constants/app_strings.dart';
 import '../../data/providers/bank_provider.dart';
 import '../../data/providers/fixed_deposits_provider.dart';
+import '../../data/providers/savings_accounts_provider.dart';
 import '../../data/providers/user_providers.dart';
 import '../../models/app_bank.dart';
 import '../../models/app_user.dart';
 import '../../models/fixed_deposit.dart';
-import '../../shared/info_field.dart';
 import '../../shared/list_toolbar.dart';
 import '../../shared/money.dart';
 import '../../shared/page_layout.dart';
-import '../../shared/record_editors.dart';
 import '../../shared/record_card.dart';
+import '../../shared/record_editors.dart';
+import '../../shared/record_table.dart';
 import '../../shared/state_views.dart';
 import '../../shared/status_badge.dart';
-
-final _sortOptions = <SortOption<FixedDeposit>>[
-  SortOption(
-    label: DepositStrings.maturityDate,
-    compare: (a, b) => a.maturityDate.compareTo(b.maturityDate),
-  ),
-  SortOption(
-    label: DepositStrings.fieldPrincipal,
-    compare: (a, b) => a.principalAmount.compareTo(b.principalAmount),
-    defaultAscending: false,
-  ),
-  SortOption(
-    label: DepositStrings.fieldMaturityValue,
-    compare: (a, b) => a.maturityAmount.compareTo(b.maturityAmount),
-    defaultAscending: false,
-  ),
-  SortOption(
-    label: DepositStrings.interestRate,
-    compare: (a, b) => a.interestRate.compareTo(b.interestRate),
-    defaultAscending: false,
-  ),
-  SortOption(
-    label: DepositStrings.startDate,
-    compare: (a, b) => a.startDate.compareTo(b.startDate),
-    defaultAscending: false,
-  ),
-  SortOption(
-    label: SortStrings.name,
-    compare: (a, b) =>
-        a.fdName.toLowerCase().compareTo(b.fdName.toLowerCase()),
-  ),
-];
 
 class FixedDepositsPage extends ConsumerStatefulWidget {
   const FixedDepositsPage({super.key});
@@ -58,30 +27,17 @@ class FixedDepositsPage extends ConsumerStatefulWidget {
 }
 
 class _FixedDepositsPageState extends ConsumerState<FixedDepositsPage> {
-  SortState<FixedDeposit> _sort = const SortState();
   bool _showInactive = false;
+  String _search = '';
 
   Future<void> _showDepositDialog({FixedDeposit? deposit}) =>
       editFixedDeposit(context, ref, deposit: deposit);
 
-  Future<void> _changeStatus(
-    FixedDeposit deposit,
-    FixedDepositStatus status,
-  ) =>
-      changeFixedDepositStatus(context, ref, deposit, status);
-
-  Future<void> _deleteDeposit(FixedDeposit deposit) =>
-      removeFixedDeposit(context, ref, deposit);
-
   @override
   Widget build(BuildContext context) {
-    final depositsAsync = ref.watch(fixedDepositsProvider);
-    final banksAsync = ref.watch(banksProvider);
-    final usersAsync = ref.watch(usersProvider);
-
-    final deposits = depositsAsync.value;
-    final banks = banksAsync.value;
-    final users = usersAsync.value;
+    final deposits = ref.watch(fixedDepositsProvider).value;
+    final banks = ref.watch(banksProvider).value;
+    final users = ref.watch(usersProvider).value;
 
     return PageBody(
       child: Column(
@@ -95,9 +51,7 @@ class _FixedDepositsPageState extends ConsumerState<FixedDepositsPage> {
               label: const Text(FixedDepositStrings.addButton),
             ),
           ),
-          Expanded(
-            child: _buildBody(deposits, banks, users),
-          ),
+          Expanded(child: _buildBody(deposits, banks, users)),
         ],
       ),
     );
@@ -141,17 +95,35 @@ class _FixedDepositsPageState extends ConsumerState<FixedDepositsPage> {
       for (final bank in banks)
         if (bank.id != null) bank.id!: bank,
     };
-
     final userMap = {for (final user in users) user.id: user};
+    final holders =
+        ref.watch(fixedDepositHoldersMapProvider).value ?? const {};
+    final accounts = {
+      for (final account
+          in ref.watch(savingsAccountsProvider).value ?? const [])
+        account.id: account,
+    };
+
+    String holderNames(FixedDeposit d) => (holders[d.id] ?? const <int>[])
+        .map((id) => userMap[id]?.name)
+        .whereType<String>()
+        .join(', ');
 
     final activeCount = deposits.where((d) => d.isActive).length;
 
-    final visible = _sort.apply(
-      _showInactive
-          ? deposits
-          : deposits.where((d) => d.isActive).toList(),
-      _sortOptions,
-    );
+    final visible = deposits
+        .where((d) => _showInactive || d.isActive)
+        .where(
+          (d) => matchesSearch(_search, [
+            d.fdName,
+            d.fdNumber,
+            bankMap[d.bankId]?.bankName,
+            bankMap[d.bankId]?.displayName,
+            holderNames(d),
+            d.notes,
+          ]),
+        )
+        .toList();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -162,9 +134,7 @@ class _FixedDepositsPageState extends ConsumerState<FixedDepositsPage> {
             activeCount,
             deposits.length,
           ),
-          sortOptions: _sortOptions,
-          sortState: _sort,
-          onSortChanged: (state) => setState(() => _sort = state),
+          onSearchChanged: (value) => setState(() => _search = value),
           filterLabel: DepositStrings.showInactive,
           filterValue: _showInactive,
           onFilterChanged: (value) => setState(() => _showInactive = value),
@@ -173,30 +143,131 @@ class _FixedDepositsPageState extends ConsumerState<FixedDepositsPage> {
           child: visible.isEmpty
               ? EmptyState(
                   icon: Icons.filter_alt_off_outlined,
-                  title: CommonStrings.nothingMatchesFilter,
+                  title: _search.isEmpty
+                      ? CommonStrings.nothingMatchesFilter
+                      : CommonStrings.noMatches(_search),
                   message: DepositStrings.allHidden(
                     activeCount,
                     DepositStrings.showInactive,
                   ),
                 )
-              : ListView.separated(
-                  padding: EdgeInsets.zero,
-                  itemCount: visible.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 10),
-                  itemBuilder: (context, index) {
-                    final deposit = visible[index];
-
-                    return _FixedDepositCard(
-                      key: ValueKey(deposit.id),
-                      deposit: deposit,
-                      bank: bankMap[deposit.bankId],
-                      users: userMap,
-                      onEdit: () => _showDepositDialog(deposit: deposit),
-                      onDelete: () => _deleteDeposit(deposit),
-                      onStatusChanged: (status) =>
-                          _changeStatus(deposit, status),
-                    );
-                  },
+              : RecordTable<FixedDeposit>(
+                  rows: visible,
+                  rowKey: (d) => d.id!,
+                  initialSortColumn: 5,
+                  onOpen: (d) => _showDepositDialog(deposit: d),
+                  isMuted: (d) => !d.isActive,
+                  isFlagged: (d) =>
+                      d.isActive &&
+                      DateTimeService.isBeforeToday(d.maturityDate),
+                  columns: [
+                    TableColumn(
+                      label: ColumnStrings.name,
+                      flex: 3,
+                      sortValue: (d) => d.fdName.toLowerCase(),
+                      cell: (d) => TwoLineCell(
+                        primary: d.fdName,
+                        secondary: d.fdNumber,
+                        bold: true,
+                      ),
+                    ),
+                    TableColumn(
+                      label: ColumnStrings.bank,
+                      sortValue: (d) =>
+                          bankMap[d.bankId]?.shortName.toLowerCase(),
+                      cell: (d) => TwoLineCell(
+                        primary: bankMap[d.bankId]?.shortName ??
+                            DepositStrings.unknownBank,
+                        secondary: bankMap[d.bankId]?.branchName,
+                      ),
+                    ),
+                    TableColumn(
+                      label: ColumnStrings.holders,
+                      sortValue: (d) => holderNames(d).toLowerCase(),
+                      cell: (d) => TextCell(holderNames(d)),
+                    ),
+                    TableColumn(
+                      label: ColumnStrings.principal,
+                      numeric: true,
+                      sortValue: (d) => d.principalAmount,
+                      cell: (d) => Text(Money.formatWhole(d.principalAmount)),
+                      total: (rows) => Money.formatWhole(
+                        rows
+                            .where((d) => d.isActive)
+                            .fold(0, (sum, d) => sum + d.principalAmount),
+                      ),
+                    ),
+                    TableColumn(
+                      label: ColumnStrings.rate,
+                      flex: 1,
+                      numeric: true,
+                      sortValue: (d) => d.interestRate,
+                      cell: (d) =>
+                          Text('${d.interestRate.toStringAsFixed(2)}%'),
+                    ),
+                    TableColumn(
+                      label: ColumnStrings.matures,
+                      sortValue: (d) => d.maturityDate,
+                      cell: (d) => MaturityCell(
+                        date: d.maturityDate,
+                        isActive: d.isActive,
+                      ),
+                    ),
+                    TableColumn(
+                      label: ColumnStrings.maturityValue,
+                      numeric: true,
+                      sortValue: (d) => d.maturityAmount,
+                      cell: (d) => Text(
+                        Money.formatWhole(d.maturityAmount),
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      total: (rows) => Money.formatWhole(
+                        rows
+                            .where((d) => d.isActive)
+                            .fold(0, (sum, d) => sum + d.maturityAmount),
+                      ),
+                    ),
+                    TableColumn(
+                      label: ColumnStrings.status,
+                      sortValue: (d) => d.status.index,
+                      cell: (d) => StatusBadge(
+                        label: d.status.label,
+                        tone: _toneOf(d.status),
+                      ),
+                    ),
+                    TableColumn(
+                      label: ColumnStrings.notes,
+                      flex: 3,
+                      sortValue: (d) => d.notes?.toLowerCase(),
+                      cell: (d) => NotesCell(d.notes),
+                    ),
+                  ],
+                  details: (d) => Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      DetailFacts({
+                        ColumnStrings.started:
+                            DateTimeService.formatLong(d.startDate),
+                        ColumnStrings.number:
+                            d.fdNumber ?? CommonStrings.emptyValue,
+                        ColumnStrings.payout: d.interestPayout.label,
+                        FixedDepositStrings.compounding:
+                            d.compoundingFrequency.label,
+                        ColumnStrings.linkedAccount:
+                            accounts[d.linkedSavingsAccountId]?.accountName ??
+                                CommonStrings.emptyValue,
+                        ColumnStrings.autoRenewal: d.autoRenewal
+                            ? ColumnStrings.yes
+                            : ColumnStrings.no,
+                        if (d.closedOn != null)
+                          ColumnStrings.closedOn:
+                              DateTimeService.formatLong(d.closedOn!),
+                      }),
+                      const SizedBox(height: 12),
+                      NotesDetail(d.notes),
+                    ],
+                  ),
+                  actions: (d) => _FixedDepositActions(deposit: d),
                 ),
         ),
       ],
@@ -204,132 +275,89 @@ class _FixedDepositsPageState extends ConsumerState<FixedDepositsPage> {
   }
 }
 
-class _FixedDepositCard extends ConsumerWidget {
+StatusTone _toneOf(FixedDepositStatus status) => switch (status) {
+      FixedDepositStatus.active => StatusTone.active,
+      FixedDepositStatus.matured => StatusTone.complete,
+      FixedDepositStatus.prematurelyClosed => StatusTone.closed,
+    };
+
+class _FixedDepositActions extends ConsumerWidget {
   final FixedDeposit deposit;
-  final Bank? bank;
-  final Map<int, AppUser> users;
-  final VoidCallback onEdit;
-  final VoidCallback onDelete;
-  final ValueChanged<FixedDepositStatus> onStatusChanged;
 
-  const _FixedDepositCard({
-    super.key,
-    required this.deposit,
-    required this.bank,
-    required this.users,
-    required this.onEdit,
-    required this.onDelete,
-    required this.onStatusChanged,
-  });
-
-  StatusTone get _tone => switch (deposit.status) {
-        FixedDepositStatus.active => StatusTone.active,
-        FixedDepositStatus.matured => StatusTone.complete,
-        FixedDepositStatus.prematurelyClosed => StatusTone.closed,
-      };
+  const _FixedDepositActions({required this.deposit});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final holderIds =
-        ref.watch(fixedDepositHolderIdsProvider(deposit.id!)).value ??
-            const <int>[];
-
-    final holderNames = holderIds
-        .map((id) => users[id]?.name)
-        .whereType<String>()
-        .toList();
-
-    final isOverdue = deposit.isActive &&
-        DateTimeService.isBeforeToday(deposit.maturityDate);
-
-    final footnote = CommonStrings.joinDetails([
-      if (holderNames.isNotEmpty)
-        DepositStrings.holders(holderNames.join(', ')),
-      if (deposit.fdNumber?.isNotEmpty == true)
-        FixedDepositStrings.numberFootnote(deposit.fdNumber!),
-    ]);
-
-    return RecordCard(
-      icon: Icons.account_balance_outlined,
-      title: deposit.fdName,
-      subtitle: bank == null
-          ? DepositStrings.unknownBank
-          : CommonStrings.joinDetails([
-              bank!.shortName,
-              bank!.branchName,
-            ]),
-      badge: StatusBadge(label: deposit.status.label, tone: _tone),
-      fields: [
-        InfoField(
-          label: DepositStrings.fieldPrincipal,
-          value: Money.format(deposit.principalAmount),
-        ),
-        InfoField(
-          label: DepositStrings.fieldMaturityValue,
-          value: Money.format(deposit.maturityAmount),
-          emphasised: true,
-        ),
-        InfoField(
-          label: DepositStrings.fieldInterest,
-          value: '${deposit.interestRate.toStringAsFixed(2)}%',
-        ),
-        InfoField(
-          label: DepositStrings.fieldMatures,
-          value: DateTimeService.formatLong(deposit.maturityDate),
-        ),
-      ],
-      footnote: footnote.isEmpty ? null : footnote,
-      warning: isOverdue ? DepositStrings.overdueWarning : null,
+    return RecordActionsMenu(
       actions: [
-        RecordActionsMenu(
-          actions: [
-            const RecordAction(
-              value: 'edit',
-              label: CommonStrings.edit,
-              icon: Icons.edit_outlined,
-            ),
-            if (!deposit.isMatured)
-              const RecordAction(
-                value: 'matured',
-                label: DepositStrings.markMatured,
-                icon: Icons.task_alt_rounded,
-              ),
-            if (deposit.isActive)
-              const RecordAction(
-                value: 'closed',
-                label: DepositStrings.markPrematurelyClosed,
-                icon: Icons.lock_clock_outlined,
-              ),
-            if (!deposit.isActive)
-              const RecordAction(
-                value: 'active',
-                label: DepositStrings.reopenActive,
-                icon: Icons.restart_alt_rounded,
-              ),
-            const RecordAction(
-              value: 'delete',
-              label: CommonStrings.delete,
-              icon: Icons.delete_outline,
-              isDestructive: true,
-              separatorBefore: true,
-            ),
-          ],
-          onSelected: (value) {
-            switch (value) {
-              case 'edit':
-                onEdit();
-              case 'matured':
-                onStatusChanged(FixedDepositStatus.matured);
-              case 'closed':
-                onStatusChanged(FixedDepositStatus.prematurelyClosed);
-              case 'active':
-                onStatusChanged(FixedDepositStatus.active);
-              case 'delete':
-                onDelete();
-            }
-          },
+        const RecordAction(
+          value: 'edit',
+          label: CommonStrings.edit,
+          icon: Icons.edit_outlined,
+        ),
+        if (deposit.status != FixedDepositStatus.prematurelyClosed)
+          const RecordAction(
+            value: 'renew',
+            label: FixedDepositStrings.renew,
+            icon: Icons.autorenew_rounded,
+          ),
+        if (!deposit.isMatured)
+          const RecordAction(
+            value: 'matured',
+            label: DepositStrings.markMatured,
+            icon: Icons.task_alt_rounded,
+          ),
+        if (deposit.isActive)
+          const RecordAction(
+            value: 'closed',
+            label: DepositStrings.markPrematurelyClosed,
+            icon: Icons.lock_clock_outlined,
+          ),
+        if (!deposit.isActive)
+          const RecordAction(
+            value: 'active',
+            label: DepositStrings.reopenActive,
+            icon: Icons.restart_alt_rounded,
+          ),
+        const RecordAction(
+          value: 'delete',
+          label: CommonStrings.delete,
+          icon: Icons.delete_outline,
+          isDestructive: true,
+          separatorBefore: true,
         ),
       ],
+      onSelected: (value) {
+        switch (value) {
+          case 'edit':
+            editFixedDeposit(context, ref, deposit: deposit);
+          case 'renew':
+            renewFixedDeposit(context, ref, deposit);
+          case 'matured':
+            changeFixedDepositStatus(
+              context,
+              ref,
+              deposit,
+              FixedDepositStatus.matured,
+            );
+          case 'closed':
+            changeFixedDepositStatus(
+              context,
+              ref,
+              deposit,
+              FixedDepositStatus.prematurelyClosed,
+            );
+          case 'active':
+            changeFixedDepositStatus(
+              context,
+              ref,
+              deposit,
+              FixedDepositStatus.active,
+            );
+          case 'delete':
+            removeFixedDeposit(context, ref, deposit);
+        }
+      },
     );
   }
 }

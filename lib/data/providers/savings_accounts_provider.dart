@@ -17,20 +17,6 @@ final savingsAccountsProvider =
   SavingsAccountsNotifier.new,
 );
 
-/// Holder ids for one account.
-///
-/// Riverpod caches this per account id, so a list of cards reads each
-/// account's holders once instead of on every rebuild.
-final savingsAccountHolderIdsProvider =
-    FutureProvider.family<List<int>, int>((ref, accountId) async {
-  // Holders change when an account is saved, so follow the list.
-  await ref.watch(savingsAccountsProvider.future);
-
-  final repository = await ref.watch(savingsAccountRepositoryProvider.future);
-
-  return repository.getAccountHolderIds(accountId);
-});
-
 /// Holder ids for every account at once.
 ///
 /// Used where accounts must be filtered by who holds them, such as the

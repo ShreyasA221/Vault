@@ -5,29 +5,12 @@ import '../../../constants/app_strings.dart';
 import '../../../data/providers/bank_provider.dart';
 import '../../../models/app_bank.dart';
 import '../../../shared/feedback.dart';
-import '../../../shared/info_field.dart';
 import '../../../shared/list_toolbar.dart';
 import '../../../shared/page_layout.dart';
 import '../../../shared/record_card.dart';
+import '../../../shared/record_editors.dart';
+import '../../../shared/record_table.dart';
 import '../../../shared/state_views.dart';
-import 'bank_form.dart';
-
-final _sortOptions = <SortOption<Bank>>[
-  SortOption(
-    label: BankStrings.bankName,
-    compare: (a, b) =>
-        a.bankName.toLowerCase().compareTo(b.bankName.toLowerCase()),
-  ),
-  SortOption(
-    label: BankStrings.branch,
-    compare: (a, b) =>
-        a.branchName.toLowerCase().compareTo(b.branchName.toLowerCase()),
-  ),
-  SortOption(
-    label: BankStrings.ifscCode,
-    compare: (a, b) => a.ifscCode.compareTo(b.ifscCode),
-  ),
-];
 
 class BanksPage extends ConsumerStatefulWidget {
   const BanksPage({super.key});
@@ -37,54 +20,10 @@ class BanksPage extends ConsumerStatefulWidget {
 }
 
 class _BanksPageState extends ConsumerState<BanksPage> {
-  SortState<Bank> _sort = const SortState();
+  String _search = '';
 
   Future<void> _showBankDialog({Bank? bank}) async {
-    final result = await showDialog<Bank>(
-      context: context,
-      builder: (_) => BankFormDialog(bank: bank),
-    );
-
-    if (result == null || !mounted) return;
-
-    try {
-      final notifier = ref.read(banksProvider.notifier);
-
-      final duplicate = await notifier.isIfscInUse(
-        result.ifscCode,
-        excludeBankId: result.id,
-      );
-
-      if (!mounted) return;
-
-      if (duplicate) {
-        showAppMessage(
-          context,
-          BankStrings.duplicateIfsc,
-          isError: true,
-        );
-        return;
-      }
-
-      final isNew = result.id == null;
-
-      if (isNew) {
-        await notifier.addBank(result);
-      } else {
-        await notifier.updateBank(result);
-      }
-
-      if (!mounted) return;
-
-      showAppMessage(
-        context,
-        isNew ? BankStrings.added : BankStrings.updated,
-      );
-    } catch (e) {
-      if (!mounted) return;
-
-      showAppMessage(context, BankStrings.saveFailed(e), isError: true);
-    }
+    await editBank(context, ref, bank: bank);
   }
 
   Future<void> _deleteBank(Bank bank) async {
@@ -146,71 +85,89 @@ class _BanksPageState extends ConsumerState<BanksPage> {
                 );
               }
 
-              final visible = _sort.apply(banks, _sortOptions);
+              final visible = banks
+                  .where(
+                    (bank) => matchesSearch(_search, [
+                      bank.bankName,
+                      bank.shortName,
+                      bank.branchName,
+                      bank.ifscCode,
+                      bank.notes,
+                    ]),
+                  )
+                  .toList();
 
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   ListToolbar<Bank>(
                     summary: BankStrings.branchCount(banks.length),
-                    sortOptions: _sortOptions,
-                    sortState: _sort,
-                    onSortChanged: (state) => setState(() => _sort = state),
+                    onSearchChanged: (value) =>
+                        setState(() => _search = value),
                   ),
                   Expanded(
-                    child: ListView.separated(
-                      padding: EdgeInsets.zero,
-                      itemCount: visible.length,
-                      separatorBuilder: (_, _) => const SizedBox(height: 10),
-                      itemBuilder: (context, index) {
-                        final bank = visible[index];
-
-                        return RecordCard(
-                          key: ValueKey(bank.id),
-                          icon: Icons.account_balance_outlined,
-                          title: bank.bankName,
-                          subtitle: bank.shortName,
-                          fields: [
-                            InfoField(
-                              label: BankStrings.branch,
-                              value: bank.branchName,
-                            ),
-                            InfoField(
-                              label: BankStrings.ifscCode,
-                              value: bank.ifscCode,
-                            ),
-                          ],
-                          footnote: bank.notes?.isNotEmpty == true
-                              ? bank.notes
-                              : null,
-                          actions: [
-                            RecordActionsMenu(
-                              actions: const [
-                                RecordAction(
-                                  value: 'edit',
-                                  label: CommonStrings.edit,
-                                  icon: Icons.edit_outlined,
-                                ),
-                                RecordAction(
-                                  value: 'delete',
-                                  label: CommonStrings.delete,
-                                  icon: Icons.delete_outline,
-                                  isDestructive: true,
-                                  separatorBefore: true,
-                                ),
-                              ],
-                              onSelected: (value) {
-                                switch (value) {
-                                  case 'edit':
-                                    _showBankDialog(bank: bank);
-                                  case 'delete':
-                                    _deleteBank(bank);
-                                }
-                              },
-                            ),
-                          ],
-                        );
-                      },
+                    child: RecordTable<Bank>(
+                      rows: visible,
+                      rowKey: (bank) => bank.id!,
+                      onOpen: (bank) => _showBankDialog(bank: bank),
+                      columns: [
+                        TableColumn(
+                          label: ColumnStrings.bank,
+                          flex: 3,
+                          sortValue: (bank) => bank.bankName.toLowerCase(),
+                          cell: (bank) => TwoLineCell(
+                            primary: bank.bankName,
+                            secondary: bank.shortName,
+                            bold: true,
+                          ),
+                        ),
+                        TableColumn(
+                          label: ColumnStrings.branch,
+                          sortValue: (bank) => bank.branchName.toLowerCase(),
+                          cell: (bank) => TextCell(
+                            bank.branchName.isEmpty
+                                ? CommonStrings.emptyValue
+                                : bank.branchName,
+                          ),
+                        ),
+                        TableColumn(
+                          label: ColumnStrings.ifsc,
+                          sortValue: (bank) => bank.ifscCode,
+                          cell: (bank) => TextCell(
+                            bank.ifscCode ?? CommonStrings.emptyValue,
+                          ),
+                        ),
+                        TableColumn(
+                          label: ColumnStrings.notes,
+                          flex: 4,
+                          sortValue: (bank) => bank.notes?.toLowerCase(),
+                          cell: (bank) => NotesCell(bank.notes),
+                        ),
+                      ],
+                      actions: (bank) => RecordActionsMenu(
+                        actions: const [
+                          RecordAction(
+                            value: 'edit',
+                            label: CommonStrings.edit,
+                            icon: Icons.edit_outlined,
+                          ),
+                          RecordAction(
+                            value: 'delete',
+                            label: CommonStrings.delete,
+                            icon: Icons.delete_outline,
+                            isDestructive: true,
+                            separatorBefore: true,
+                          ),
+                        ],
+                        onSelected: (value) {
+                          switch (value) {
+                            case 'edit':
+                              _showBankDialog(bank: bank);
+                            case 'delete':
+                              _deleteBank(bank);
+                          }
+                        },
+                      ),
                     ),
                   ),
                 ],

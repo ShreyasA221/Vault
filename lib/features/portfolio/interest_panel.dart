@@ -9,6 +9,7 @@ import '../../shared/page_layout.dart';
 import '../../shared/state_views.dart';
 import '../../shared/status_badge.dart';
 import '../../shared/vault_dropdown.dart';
+import 'interest_export.dart';
 import 'portfolio_data.dart';
 
 /// What one person earned in interest over a financial year, bank by bank.
@@ -54,6 +55,19 @@ class _InterestPanelState extends ConsumerState<InterestPanel> {
                 ),
               ),
               const SizedBox(width: 16),
+              Tooltip(
+                message: InterestExportStrings.tooltip,
+                child: TextButton.icon(
+                  onPressed: () => exportInterestCsv(
+                    context,
+                    ref,
+                    FinancialYear(_fyStartYear),
+                  ),
+                  icon: const Icon(Icons.download_rounded, size: 18),
+                  label: const Text(InterestExportStrings.button),
+                ),
+              ),
+              const SizedBox(width: 8),
               VaultDropdownButton<int>(
                 value: _fyStartYear,
                 items: [

@@ -137,6 +137,52 @@ class InterestService {
     return principal * math.pow(1 + perPeriod, periods * years).toDouble();
   }
 
+  /// What a fixed deposit pays back at maturity, to prefill the form.
+  ///
+  /// Interest that is paid out along the way never joins the deposit, so
+  /// such a deposit matures at its principal.
+  static int fixedDepositMaturityValue({
+    required int principal,
+    required double rate,
+    required DateTime start,
+    required DateTime maturity,
+    required InterestPayout payout,
+    required CompoundingFrequency compounding,
+  }) {
+    if (payout != InterestPayout.onMaturity) return principal;
+
+    return _valueAfter(
+      principal: principal,
+      rate: rate,
+      years: _yearsBetween(start, maturity),
+      periods: _periodsPerYear(compounding),
+    ).round();
+  }
+
+  /// What a recurring deposit pays back at maturity, to prefill the form.
+  ///
+  /// The usual Indian bank method: each installment compounds quarterly for
+  /// the months it stays in, so the first earns for the whole term and the
+  /// last for one month.
+  static int recurringDepositMaturityValue({
+    required int installment,
+    required double rate,
+    required int months,
+  }) {
+    var total = 0.0;
+
+    for (var remaining = months; remaining >= 1; remaining--) {
+      total += _valueAfter(
+        principal: installment,
+        rate: rate,
+        years: remaining / 12,
+        periods: _rdCompoundsPerYear,
+      );
+    }
+
+    return total.round();
+  }
+
   /// Interest accrued on [deposit] between [from] and [to].
   ///
   /// Only the part of the deposit's own life that overlaps the window
@@ -148,7 +194,9 @@ class InterestService {
     required DateTime to,
   }) {
     final windowStart = _latest(deposit.startDate, from);
-    final windowEnd = _earliest(deposit.maturityDate, to);
+
+    // A deposit closed early stops earning on the day it was closed.
+    final windowEnd = _earliest(deposit.interestEndDate, to);
 
     if (!windowEnd.isAfter(windowStart)) return 0;
 
@@ -181,7 +229,8 @@ class InterestService {
     required DateTime from,
     required DateTime to,
   }) {
-    final horizon = _earliest(deposit.maturityDate, to);
+    // A deposit closed early stops earning on the day it was closed.
+    final horizon = _earliest(deposit.interestEndDate, to);
 
     if (!horizon.isAfter(from)) return 0;
 

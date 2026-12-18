@@ -25,9 +25,11 @@ class UsersNotifier extends AsyncNotifier<List<AppUser>> {
     return _repository.getUsers();
   }
 
-  Future<void> addUser(String name) async {
-    await _repository.insertUser(AppUser(id: 0, name: name));
+  /// Saves a new family member and returns their id.
+  Future<int> addUser(String name) async {
+    final id = await _repository.insertUser(AppUser(id: 0, name: name));
     await _refresh();
+    return id;
   }
 
   Future<void> updateUser(AppUser user) async {

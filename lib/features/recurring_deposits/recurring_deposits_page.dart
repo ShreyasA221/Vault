@@ -5,51 +5,20 @@ import '../../app/services/date_time_service.dart';
 import '../../constants/app_strings.dart';
 import '../../data/providers/bank_provider.dart';
 import '../../data/providers/recurring_deposits_provider.dart';
+import '../../data/providers/savings_accounts_provider.dart';
 import '../../data/providers/user_providers.dart';
 import '../../models/app_bank.dart';
 import '../../models/app_user.dart';
 import '../../models/recurring_deposit.dart';
 import '../../shared/feedback.dart';
-import '../../shared/info_field.dart';
 import '../../shared/list_toolbar.dart';
 import '../../shared/money.dart';
 import '../../shared/page_layout.dart';
-import '../../shared/record_editors.dart';
 import '../../shared/record_card.dart';
+import '../../shared/record_editors.dart';
+import '../../shared/record_table.dart';
 import '../../shared/state_views.dart';
 import '../../shared/status_badge.dart';
-
-final _sortOptions = <SortOption<RecurringDeposit>>[
-  SortOption(
-    label: DepositStrings.maturityDate,
-    compare: (a, b) => a.maturityDate.compareTo(b.maturityDate),
-  ),
-  SortOption(
-    label: RecurringDepositStrings.monthlyInstallment,
-    compare: (a, b) => a.monthlyInstallment.compareTo(b.monthlyInstallment),
-    defaultAscending: false,
-  ),
-  SortOption(
-    label: DepositStrings.fieldMaturityValue,
-    compare: (a, b) => a.maturityAmount.compareTo(b.maturityAmount),
-    defaultAscending: false,
-  ),
-  SortOption(
-    label: DepositStrings.interestRate,
-    compare: (a, b) => a.interestRate.compareTo(b.interestRate),
-    defaultAscending: false,
-  ),
-  SortOption(
-    label: DepositStrings.startDate,
-    compare: (a, b) => a.startDate.compareTo(b.startDate),
-    defaultAscending: false,
-  ),
-  SortOption(
-    label: SortStrings.name,
-    compare: (a, b) =>
-        a.rdName.toLowerCase().compareTo(b.rdName.toLowerCase()),
-  ),
-];
 
 class RecurringDepositsPage extends ConsumerStatefulWidget {
   const RecurringDepositsPage({super.key});
@@ -61,20 +30,11 @@ class RecurringDepositsPage extends ConsumerStatefulWidget {
 
 class _RecurringDepositsPageState
     extends ConsumerState<RecurringDepositsPage> {
-  SortState<RecurringDeposit> _sort = const SortState();
   bool _showInactive = false;
+  String _search = '';
 
   Future<void> _showDepositDialog({RecurringDeposit? deposit}) =>
       editRecurringDeposit(context, ref, deposit: deposit);
-
-  Future<void> _changeStatus(
-    RecurringDeposit deposit,
-    RecurringDepositStatus status,
-  ) =>
-      changeRecurringDepositStatus(context, ref, deposit, status);
-
-  Future<void> _deleteDeposit(RecurringDeposit deposit) =>
-      removeRecurringDeposit(context, ref, deposit);
 
   @override
   Widget build(BuildContext context) {
@@ -138,17 +98,43 @@ class _RecurringDepositsPageState
       for (final bank in banks)
         if (bank.id != null) bank.id!: bank,
     };
-
     final userMap = {for (final user in users) user.id: user};
+    final holders =
+        ref.watch(recurringDepositHoldersMapProvider).value ?? const {};
+    final progress =
+        ref.watch(recurringDepositProgressProvider).value ?? const {};
+    final accounts = {
+      for (final account
+          in ref.watch(savingsAccountsProvider).value ?? const [])
+        account.id: account,
+    };
+
+    String holderNames(RecurringDeposit d) =>
+        (holders[d.id] ?? const <int>[])
+            .map((id) => userMap[id]?.name)
+            .whereType<String>()
+            .join(', ');
+
+    RecurringDepositProgress progressOf(RecurringDeposit d) =>
+        progress[d.id] ?? RecurringDepositProgress.empty;
+
+    int paidOf(RecurringDeposit d) => progressOf(d).paidAmount;
 
     final activeCount = deposits.where((d) => d.isActive).length;
 
-    final visible = _sort.apply(
-      _showInactive
-          ? deposits
-          : deposits.where((d) => d.isActive).toList(),
-      _sortOptions,
-    );
+    final visible = deposits
+        .where((d) => _showInactive || d.isActive)
+        .where(
+          (d) => matchesSearch(_search, [
+            d.rdName,
+            d.rdNumber,
+            bankMap[d.bankId]?.bankName,
+            bankMap[d.bankId]?.displayName,
+            holderNames(d),
+            d.notes,
+          ]),
+        )
+        .toList();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -159,9 +145,7 @@ class _RecurringDepositsPageState
             activeCount,
             deposits.length,
           ),
-          sortOptions: _sortOptions,
-          sortState: _sort,
-          onSortChanged: (state) => setState(() => _sort = state),
+          onSearchChanged: (value) => setState(() => _search = value),
           filterLabel: DepositStrings.showInactive,
           filterValue: _showInactive,
           onFilterChanged: (value) => setState(() => _showInactive = value),
@@ -170,30 +154,183 @@ class _RecurringDepositsPageState
           child: visible.isEmpty
               ? EmptyState(
                   icon: Icons.filter_alt_off_outlined,
-                  title: CommonStrings.nothingMatchesFilter,
+                  title: _search.isEmpty
+                      ? CommonStrings.nothingMatchesFilter
+                      : CommonStrings.noMatches(_search),
                   message: DepositStrings.allHidden(
                     activeCount,
                     DepositStrings.showInactive,
                   ),
                 )
-              : ListView.separated(
-                  padding: EdgeInsets.zero,
-                  itemCount: visible.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 10),
-                  itemBuilder: (context, index) {
-                    final deposit = visible[index];
+              : RecordTable<RecurringDeposit>(
+                  rows: visible,
+                  rowKey: (d) => d.id!,
+                  initialSortColumn: 6,
+                  onOpen: (d) => _showDepositDialog(deposit: d),
+                  isMuted: (d) => !d.isActive,
+                  isFlagged: (d) =>
+                      d.isActive &&
+                      DateTimeService.isBeforeToday(d.maturityDate),
+                  columns: [
+                    TableColumn(
+                      label: ColumnStrings.name,
+                      flex: 3,
+                      sortValue: (d) => d.rdName.toLowerCase(),
+                      cell: (d) => TwoLineCell(
+                        primary: d.rdName,
+                        secondary: d.rdNumber,
+                        bold: true,
+                      ),
+                    ),
+                    TableColumn(
+                      label: ColumnStrings.bank,
+                      sortValue: (d) =>
+                          bankMap[d.bankId]?.shortName.toLowerCase(),
+                      cell: (d) => TwoLineCell(
+                        primary: bankMap[d.bankId]?.shortName ??
+                            DepositStrings.unknownBank,
+                        secondary: bankMap[d.bankId]?.branchName,
+                      ),
+                    ),
+                    TableColumn(
+                      label: ColumnStrings.holders,
+                      sortValue: (d) => holderNames(d).toLowerCase(),
+                      cell: (d) => TextCell(holderNames(d)),
+                    ),
+                    TableColumn(
+                      label: ColumnStrings.monthly,
+                      numeric: true,
+                      sortValue: (d) => d.monthlyInstallment,
+                      cell: (d) => Text(Money.formatWhole(d.monthlyInstallment)),
+                      total: (rows) => Money.formatWhole(
+                        rows
+                            .where((d) => d.isActive)
+                            .fold(0, (sum, d) => sum + d.monthlyInstallment),
+                      ),
+                    ),
+                    TableColumn(
+                      label: ColumnStrings.rate,
+                      flex: 1,
+                      numeric: true,
+                      sortValue: (d) => d.interestRate,
+                      cell: (d) =>
+                          Text('${d.interestRate.toStringAsFixed(2)}%'),
+                    ),
+                    TableColumn(
+                      label: ColumnStrings.paidSoFar,
+                      numeric: true,
+                      sortValue: paidOf,
+                      cell: (d) {
+                        final p = progressOf(d);
 
-                    return _RecurringDepositCard(
-                      key: ValueKey(deposit.id),
-                      deposit: deposit,
-                      bank: bankMap[deposit.bankId],
-                      users: userMap,
-                      onEdit: () => _showDepositDialog(deposit: deposit),
-                      onDelete: () => _deleteDeposit(deposit),
-                      onStatusChanged: (status) =>
-                          _changeStatus(deposit, status),
-                    );
-                  },
+                        return TwoLineCell(
+                          primary: Money.formatWhole(p.paidAmount),
+                          secondary: RecurringDepositStrings.progressLine(
+                            p.paidCount,
+                            p.totalCount,
+                            p.missedCount,
+                          ),
+                          secondaryColor: d.isActive && p.missedCount > 0
+                              ? Theme.of(context).colorScheme.error
+                              : null,
+                        );
+                      },
+                      total: (rows) => Money.formatWhole(
+                        rows
+                            .where((d) => d.isActive)
+                            .fold(0, (sum, d) => sum + paidOf(d)),
+                      ),
+                    ),
+                    TableColumn(
+                      label: ColumnStrings.nextInstallment,
+                      sortValue: (d) =>
+                          d.isActive ? progressOf(d).nextDueDate : null,
+                      cell: (d) {
+                        final p = progressOf(d);
+                        final next = p.nextDueDate;
+
+                        if (!d.isActive || next == null) {
+                          return TextCell(
+                            p.isComplete
+                                ? RecurringDepositStrings.allPaid
+                                : CommonStrings.emptyValue,
+                          );
+                        }
+
+                        return TwoLineCell(
+                          primary: RecurringDepositStrings.nextDue(
+                            Money.formatWhole(p.nextDueAmount ?? 0),
+                            DateTimeService.formatDayMonth(next),
+                          ),
+                          secondary: d.autoDebit
+                              ? RecurringDepositStrings.autoDebitTag
+                              : RecurringDepositStrings.manualTag,
+                        );
+                      },
+                    ),
+                    TableColumn(
+                      label: ColumnStrings.matures,
+                      sortValue: (d) => d.maturityDate,
+                      cell: (d) => MaturityCell(
+                        date: d.maturityDate,
+                        isActive: d.isActive,
+                      ),
+                    ),
+                    TableColumn(
+                      label: ColumnStrings.maturityValue,
+                      numeric: true,
+                      sortValue: (d) => d.maturityAmount,
+                      cell: (d) => Text(
+                        Money.formatWhole(d.maturityAmount),
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      total: (rows) => Money.formatWhole(
+                        rows
+                            .where((d) => d.isActive)
+                            .fold(0, (sum, d) => sum + d.maturityAmount),
+                      ),
+                    ),
+                    TableColumn(
+                      label: ColumnStrings.status,
+                      sortValue: (d) => d.status.index,
+                      cell: (d) => StatusBadge(
+                        label: d.status.label,
+                        tone: _toneOf(d.status),
+                      ),
+                    ),
+                    TableColumn(
+                      label: ColumnStrings.notes,
+                      flex: 3,
+                      sortValue: (d) => d.notes?.toLowerCase(),
+                      cell: (d) => NotesCell(d.notes),
+                    ),
+                  ],
+                  details: (d) => Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      DetailFacts({
+                        ColumnStrings.started:
+                            DateTimeService.formatLong(d.startDate),
+                        ColumnStrings.number:
+                            d.rdNumber ?? CommonStrings.emptyValue,
+                        ColumnStrings.dueDay:
+                            '${d.installmentDay ?? d.startDate.day}',
+                        ColumnStrings.linkedAccount:
+                            accounts[d.linkedSavingsAccountId]?.accountName ??
+                                CommonStrings.emptyValue,
+                        ColumnStrings.autoDebit:
+                            d.autoDebit ? ColumnStrings.yes : ColumnStrings.no,
+                        if (d.closedOn != null)
+                          ColumnStrings.closedOn:
+                              DateTimeService.formatLong(d.closedOn!),
+                      }),
+                      const SizedBox(height: 12),
+                      NotesDetail(d.notes),
+                      const SizedBox(height: 14),
+                      _InstallmentsPanel(deposit: d),
+                    ],
+                  ),
+                  actions: (d) => _RecurringDepositActions(deposit: d),
                 ),
         ),
       ],
@@ -201,40 +338,99 @@ class _RecurringDepositsPageState
   }
 }
 
-class _RecurringDepositCard extends ConsumerStatefulWidget {
-  final RecurringDeposit deposit;
-  final Bank? bank;
-  final Map<int, AppUser> users;
-  final VoidCallback onEdit;
-  final VoidCallback onDelete;
-  final ValueChanged<RecurringDepositStatus> onStatusChanged;
+StatusTone _toneOf(RecurringDepositStatus status) => switch (status) {
+      RecurringDepositStatus.active => StatusTone.active,
+      RecurringDepositStatus.matured => StatusTone.complete,
+      RecurringDepositStatus.closed => StatusTone.closed,
+      RecurringDepositStatus.prematurelyClosed => StatusTone.closed,
+    };
 
-  const _RecurringDepositCard({
-    super.key,
-    required this.deposit,
-    required this.bank,
-    required this.users,
-    required this.onEdit,
-    required this.onDelete,
-    required this.onStatusChanged,
-  });
+class _RecurringDepositActions extends ConsumerWidget {
+  final RecurringDeposit deposit;
+
+  const _RecurringDepositActions({required this.deposit});
 
   @override
-  ConsumerState<_RecurringDepositCard> createState() =>
-      _RecurringDepositCardState();
+  Widget build(BuildContext context, WidgetRef ref) {
+    void setStatus(RecurringDepositStatus status) =>
+        changeRecurringDepositStatus(context, ref, deposit, status);
+
+    return RecordActionsMenu(
+      actions: [
+        const RecordAction(
+          value: 'edit',
+          label: CommonStrings.edit,
+          icon: Icons.edit_outlined,
+        ),
+        if (!deposit.isMatured)
+          const RecordAction(
+            value: 'matured',
+            label: DepositStrings.markMatured,
+            icon: Icons.task_alt_rounded,
+          ),
+        if (deposit.isActive) ...[
+          const RecordAction(
+            value: 'closed',
+            label: DepositStrings.markClosed,
+            icon: Icons.do_not_disturb_on_outlined,
+          ),
+          const RecordAction(
+            value: 'premature',
+            label: DepositStrings.markPrematurelyClosed,
+            icon: Icons.lock_clock_outlined,
+          ),
+        ],
+        if (!deposit.isActive)
+          const RecordAction(
+            value: 'active',
+            label: DepositStrings.reopenActive,
+            icon: Icons.restart_alt_rounded,
+          ),
+        const RecordAction(
+          value: 'delete',
+          label: CommonStrings.delete,
+          icon: Icons.delete_outline,
+          isDestructive: true,
+          separatorBefore: true,
+        ),
+      ],
+      onSelected: (value) {
+        switch (value) {
+          case 'edit':
+            editRecurringDeposit(context, ref, deposit: deposit);
+          case 'matured':
+            setStatus(RecurringDepositStatus.matured);
+          case 'closed':
+            setStatus(RecurringDepositStatus.closed);
+          case 'premature':
+            setStatus(RecurringDepositStatus.prematurelyClosed);
+          case 'active':
+            setStatus(RecurringDepositStatus.active);
+          case 'delete':
+            removeRecurringDeposit(context, ref, deposit);
+        }
+      },
+    );
+  }
 }
 
-class _RecurringDepositCardState
-    extends ConsumerState<_RecurringDepositCard> {
-  Future<List<RDInstallment>>? _installments;
+/// An RD's installments, loaded when its row is opened, with paid/unpaid
+/// toggles.
+class _InstallmentsPanel extends ConsumerStatefulWidget {
+  final RecurringDeposit deposit;
 
-  void _loadInstallments() {
-    setState(() {
-      _installments = ref
-          .read(recurringDepositsProvider.notifier)
-          .getInstallments(widget.deposit.id!);
-    });
-  }
+  const _InstallmentsPanel({required this.deposit});
+
+  @override
+  ConsumerState<_InstallmentsPanel> createState() => _InstallmentsPanelState();
+}
+
+class _InstallmentsPanelState extends ConsumerState<_InstallmentsPanel> {
+  late Future<List<RDInstallment>> _installments = _load();
+
+  Future<List<RDInstallment>> _load() => ref
+      .read(recurringDepositsProvider.notifier)
+      .getInstallments(widget.deposit.id!);
 
   Future<void> _toggleInstallment(RDInstallment installment) async {
     try {
@@ -243,12 +439,29 @@ class _RecurringDepositCardState
       if (installment.isPaid) {
         await notifier.markInstallmentPending(installment.id!);
       } else {
-        await notifier.markInstallmentPaid(installment.id!);
+        // Interest is estimated from the day the money went in, which is
+        // often not today when catching up on past installments.
+        final today = DateTimeService.today();
+        final due = installment.dueDate;
+        final start = DateTimeService.dateOnly(widget.deposit.startDate);
+
+        final paidOn = await showDatePicker(
+          context: context,
+          helpText: RecurringDepositStrings.paidOnPrompt,
+          initialDate: due.isAfter(today) ? today : due,
+          firstDate: start.isAfter(today) ? today : start,
+          lastDate: today,
+          initialEntryMode: DatePickerEntryMode.input,
+        );
+
+        if (paidOn == null || !mounted) return;
+
+        await notifier.markInstallmentPaid(installment.id!, paidOn);
       }
 
       if (!mounted) return;
 
-      _loadInstallments();
+      setState(() => _installments = _load());
     } catch (e) {
       if (!mounted) return;
 
@@ -260,136 +473,11 @@ class _RecurringDepositCardState
     }
   }
 
-  StatusTone get _tone => switch (widget.deposit.status) {
-        RecurringDepositStatus.active => StatusTone.active,
-        RecurringDepositStatus.matured => StatusTone.complete,
-        RecurringDepositStatus.closed => StatusTone.closed,
-        RecurringDepositStatus.prematurelyClosed => StatusTone.closed,
-      };
-
   @override
   Widget build(BuildContext context) {
-    final deposit = widget.deposit;
-
-    final holderIds =
-        ref.watch(recurringDepositHolderIdsProvider(deposit.id!)).value ??
-            const <int>[];
-
-    final holderNames = holderIds
-        .map((id) => widget.users[id]?.name)
-        .whereType<String>()
-        .toList();
-
-    final isOverdue = deposit.isActive &&
-        DateTimeService.isBeforeToday(deposit.maturityDate);
-
-    final footnote = CommonStrings.joinDetails([
-      if (holderNames.isNotEmpty)
-        DepositStrings.holders(holderNames.join(', ')),
-      if (deposit.rdNumber?.isNotEmpty == true)
-        RecurringDepositStrings.numberFootnote(deposit.rdNumber!),
-    ]);
-
-    return RecordCard(
-      icon: Icons.calendar_month_outlined,
-      title: deposit.rdName,
-      subtitle: widget.bank == null
-          ? DepositStrings.unknownBank
-          : CommonStrings.joinDetails([
-              widget.bank!.shortName,
-              widget.bank!.branchName,
-            ]),
-      badge: StatusBadge(label: deposit.status.label, tone: _tone),
-      fields: [
-        InfoField(
-          label: RecurringDepositStrings.fieldMonthly,
-          value: Money.format(deposit.monthlyInstallment),
-        ),
-        InfoField(
-          label: DepositStrings.fieldMaturityValue,
-          value: Money.format(deposit.maturityAmount),
-          emphasised: true,
-        ),
-        InfoField(
-          label: DepositStrings.fieldInterest,
-          value: '${deposit.interestRate.toStringAsFixed(2)}%',
-        ),
-        InfoField(
-          label: DepositStrings.fieldMatures,
-          value: DateTimeService.formatLong(deposit.maturityDate),
-        ),
-      ],
-      footnote: footnote.isEmpty ? null : footnote,
-      warning: isOverdue ? DepositStrings.overdueWarning : null,
-      expandableTitle: RecurringDepositStrings.installments,
-      expandableSubtitle: RecurringDepositStrings.installmentsHint,
-      onExpansionChanged: (expanded) {
-        if (expanded && _installments == null) _loadInstallments();
-      },
-      expandable: _InstallmentList(
-        future: _installments,
-        onToggle: _toggleInstallment,
-      ),
-      actions: [
-        RecordActionsMenu(
-          actions: [
-            const RecordAction(
-              value: 'edit',
-              label: CommonStrings.edit,
-              icon: Icons.edit_outlined,
-            ),
-            if (!deposit.isMatured)
-              const RecordAction(
-                value: 'matured',
-                label: DepositStrings.markMatured,
-                icon: Icons.task_alt_rounded,
-              ),
-            if (deposit.isActive) ...[
-              const RecordAction(
-                value: 'closed',
-                label: DepositStrings.markClosed,
-                icon: Icons.do_not_disturb_on_outlined,
-              ),
-              const RecordAction(
-                value: 'premature',
-                label: DepositStrings.markPrematurelyClosed,
-                icon: Icons.lock_clock_outlined,
-              ),
-            ],
-            if (!deposit.isActive)
-              const RecordAction(
-                value: 'active',
-                label: DepositStrings.reopenActive,
-                icon: Icons.restart_alt_rounded,
-              ),
-            const RecordAction(
-              value: 'delete',
-              label: CommonStrings.delete,
-              icon: Icons.delete_outline,
-              isDestructive: true,
-              separatorBefore: true,
-            ),
-          ],
-          onSelected: (value) {
-            switch (value) {
-              case 'edit':
-                widget.onEdit();
-              case 'matured':
-                widget.onStatusChanged(RecurringDepositStatus.matured);
-              case 'closed':
-                widget.onStatusChanged(RecurringDepositStatus.closed);
-              case 'premature':
-                widget.onStatusChanged(
-                  RecurringDepositStatus.prematurelyClosed,
-                );
-              case 'active':
-                widget.onStatusChanged(RecurringDepositStatus.active);
-              case 'delete':
-                widget.onDelete();
-            }
-          },
-        ),
-      ],
+    return _InstallmentList(
+      future: _installments,
+      onToggle: _toggleInstallment,
     );
   }
 }

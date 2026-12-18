@@ -82,27 +82,7 @@ class _BalanceFormDialogState extends State<BalanceFormDialog> {
   }
 
   /// Zero is a legitimate balance, so this is not [Money.parseToPaise].
-  int? _parseBalance(String value) {
-    final amount = double.tryParse(value.trim());
-
-    if (amount == null || amount < 0) return null;
-
-    return (amount * 100).round();
-  }
-
-  Future<void> _pickMonth() async {
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: _asOf,
-      firstDate: DateTime(1900),
-      lastDate: DateTimeService.today(),
-      helpText: BalanceStrings.asOfMonth,
-    );
-
-    if (picked != null) {
-      setState(() => _asOf = picked);
-    }
-  }
+  int? _parseBalance(String value) => Money.parseAmount(value);
 
   void _save() {
     if (!_formKey.currentState!.validate()) return;
@@ -154,6 +134,7 @@ class _BalanceFormDialogState extends State<BalanceFormDialog> {
               ),
               decoration: const InputDecoration(
                 labelText: BalanceStrings.amount,
+                hintText: FormStrings.amountHint,
                 prefixText: '₹ ',
               ),
               validator: (value) => _parseBalance(value ?? '') == null
@@ -164,7 +145,13 @@ class _BalanceFormDialogState extends State<BalanceFormDialog> {
             DateFormField(
               label: BalanceStrings.asOfMonth,
               value: _asOf,
-              onTap: widget.isEditing ? null : _pickMonth,
+              isRequired: true,
+              lastDate: DateTimeService.today(),
+              onChanged: widget.isEditing
+                  ? null
+                  : (value) {
+                      if (value != null) setState(() => _asOf = value);
+                    },
             ),
           ],
         ),

@@ -1,13 +1,16 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/services/interest_service.dart';
+import '../../app/services/investment_value.dart';
 import '../../data/providers/account_balances_provider.dart';
 import '../../data/providers/bank_provider.dart';
 import '../../data/providers/fixed_deposits_provider.dart';
+import '../../data/providers/investments_provider.dart';
 import '../../data/providers/recurring_deposits_provider.dart';
 import '../../data/providers/savings_accounts_provider.dart';
 import '../../data/providers/user_providers.dart';
 import '../../models/fixed_deposit.dart';
+import '../../models/investment.dart';
 import '../../models/recurring_deposit.dart';
 import '../../models/savings_account.dart';
 
@@ -26,9 +29,16 @@ class PortfolioEntry {
   final int fixedDeposits;
   final int recurringDeposits;
 
+  /// PPF, EPF and insurance. People only: investments have no bank.
+  final int investments;
+
+  /// Gold and silver. People only.
+  final int metals;
+
   final int accountCount;
   final int fixedDepositCount;
   final int recurringDepositCount;
+  final int investmentCount;
 
   const PortfolioEntry({
     required this.id,
@@ -37,15 +47,22 @@ class PortfolioEntry {
     required this.savings,
     required this.fixedDeposits,
     required this.recurringDeposits,
+    this.investments = 0,
+    this.metals = 0,
     required this.accountCount,
     required this.fixedDepositCount,
     required this.recurringDepositCount,
+    this.investmentCount = 0,
   });
 
-  int get total => savings + fixedDeposits + recurringDeposits;
+  int get total =>
+      savings + fixedDeposits + recurringDeposits + investments + metals;
 
   int get recordCount =>
-      accountCount + fixedDepositCount + recurringDepositCount;
+      accountCount +
+      fixedDepositCount +
+      recurringDepositCount +
+      investmentCount;
 
   bool get isEmpty => recordCount == 0;
 }
@@ -55,15 +72,20 @@ class PortfolioHoldings {
   final List<SavingsAccount> accounts;
   final List<FixedDeposit> fixedDeposits;
   final List<RecurringDeposit> recurringDeposits;
+  final List<Investment> investments;
 
   const PortfolioHoldings({
     required this.accounts,
     required this.fixedDeposits,
     required this.recurringDeposits,
+    this.investments = const [],
   });
 
   bool get isEmpty =>
-      accounts.isEmpty && fixedDeposits.isEmpty && recurringDeposits.isEmpty;
+      accounts.isEmpty &&
+      fixedDeposits.isEmpty &&
+      recurringDeposits.isEmpty &&
+      investments.isEmpty;
 }
 
 /// Every person, with what they hold, largest first.
@@ -85,10 +107,22 @@ final peopleEntriesProvider = FutureProvider<List<PortfolioEntry>>((ref) async {
   final rdHolders =
       await ref.watch(recurringDepositHoldersMapProvider.future);
   final rdPaid = await ref.watch(recurringDepositPaidTotalsProvider.future);
+  final investments = await ref.watch(investmentsProvider.future);
+  final investmentHolders =
+      await ref.watch(investmentHoldersMapProvider.future);
+  final rates = await ref.watch(metalRatesProvider.future);
 
   final entries = <PortfolioEntry>[];
 
   for (final user in users) {
+    final theirInvestments = investments
+        .where((i) => (investmentHolders[i.id] ?? const []).contains(user.id))
+        .toList();
+
+    int worthOf(bool metal) => theirInvestments
+        .where((i) => (i.kind == InvestmentKind.metal) == metal)
+        .fold(0, (sum, i) => sum + InvestmentValue.worth(i, rates));
+
     final theirAccounts = accounts
         .where((a) => (accountHolders[a.id] ?? const []).contains(user.id))
         .toList();
@@ -114,9 +148,12 @@ final peopleEntriesProvider = FutureProvider<List<PortfolioEntry>>((ref) async {
         recurringDeposits: theirRDs
             .where((d) => d.isActive)
             .fold(0, (sum, d) => sum + (rdPaid[d.id] ?? 0)),
+        investments: worthOf(false),
+        metals: worthOf(true),
         accountCount: theirAccounts.length,
         fixedDepositCount: theirFDs.length,
         recurringDepositCount: theirRDs.length,
+        investmentCount: theirInvestments.length,
       ),
     );
   }
@@ -187,8 +224,14 @@ final personHoldingsProvider =
   final fdHolders = await ref.watch(fixedDepositHoldersMapProvider.future);
   final rdHolders =
       await ref.watch(recurringDepositHoldersMapProvider.future);
+  final investments = await ref.watch(investmentsProvider.future);
+  final investmentHolders =
+      await ref.watch(investmentHoldersMapProvider.future);
 
   return PortfolioHoldings(
+    investments: investments
+        .where((i) => (investmentHolders[i.id] ?? const []).contains(userId))
+        .toList(),
     accounts: accounts
         .where((a) => (accountHolders[a.id] ?? const []).contains(userId))
         .toList(),
@@ -222,9 +265,15 @@ final bankHoldingsProvider =
 // ---------------------------------------------------------------------------
 
 /// What one person earned at one bank over a financial year.
+///
+/// Vault stores each branch as its own bank record, but TDS under section
+/// 194A is assessed on everything a person holds with the bank as a whole.
+/// So this adds up every branch of the same bank.
 class BankInterest {
-  final int bankId;
+  /// The bank's name, as entered, which groups its branches.
   final String bankName;
+
+  /// Every branch the interest came from, comma separated.
   final String branchName;
 
   /// Fixed and recurring deposit interest. This is what section 194A
@@ -236,7 +285,6 @@ class BankInterest {
   final int savingsInterest;
 
   const BankInterest({
-    required this.bankId,
     required this.bankName,
     required this.branchName,
     required this.depositInterest,
@@ -371,21 +419,42 @@ final personInterestProvider =
       if (bank.id != null) bank.id!: bank,
   };
 
-  final rows = <BankInterest>[];
+  // Branches of one bank share a name; case and spacing are ignored.
+  String groupKey(int bankId) =>
+      (bankById[bankId]?.bankName ?? '$bankId').trim().toLowerCase();
 
-  for (final bankId in {...depositByBank.keys, ...savingsByBank.keys}) {
-    final bank = bankById[bankId];
+  final groupDeposit = <String, int>{};
+  final groupSavings = <String, int>{};
+  final groupBranches = <String, Set<String>>{};
+  final groupName = <String, String>{};
 
-    rows.add(
-      BankInterest(
-        bankId: bankId,
-        bankName: bank?.shortName ?? '',
-        branchName: bank?.branchName ?? '',
-        depositInterest: depositByBank[bankId] ?? 0,
-        savingsInterest: savingsByBank[bankId] ?? 0,
-      ),
-    );
+  void collect(Map<int, int> source, Map<String, int> target) {
+    for (final MapEntry(key: bankId, value: interest) in source.entries) {
+      final key = groupKey(bankId);
+      final bank = bankById[bankId];
+
+      target[key] = (target[key] ?? 0) + interest;
+      groupName.putIfAbsent(key, () => bank?.shortName ?? '');
+
+      if (bank != null && bank.branchName.trim().isNotEmpty) {
+        groupBranches.putIfAbsent(key, () => {}).add(bank.branchName.trim());
+      }
+    }
   }
+
+  collect(depositByBank, groupDeposit);
+  collect(savingsByBank, groupSavings);
+
+  final rows = <BankInterest>[
+    for (final key in groupName.keys)
+      BankInterest(
+        bankName: groupName[key]!,
+        branchName: (groupBranches[key]?.toList() ?? const <String>[])
+            .join(', '),
+        depositInterest: groupDeposit[key] ?? 0,
+        savingsInterest: groupSavings[key] ?? 0,
+      ),
+  ];
 
   rows.sort((a, b) => b.total.compareTo(a.total));
 

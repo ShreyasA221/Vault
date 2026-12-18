@@ -114,14 +114,26 @@ class FixedDepositRepository {
     });
   }
 
+  /// Changes an FD's status.
+  ///
+  /// A premature closure records [closedOn] (today by default) so interest
+  /// stops accruing on that day. Any other status clears it.
   Future<void> updateStatus(
     int fdId,
-    FixedDepositStatus status,
-  ) async {
+    FixedDepositStatus status, {
+    DateTime? closedOn,
+  }) async {
+    final isEarlyClosure = status == FixedDepositStatus.prematurelyClosed;
+
     final updated = await database.update(
       'fixed_deposits',
       {
         'status': status.databaseValue,
+        'closed_on': isEarlyClosure
+            ? DateTimeService.store(
+                DateTimeService.dateOnly(closedOn ?? DateTimeService.today()),
+              )
+            : null,
         'updated_at': DateTimeService.timestamp(),
       },
       where: 'id = ?',

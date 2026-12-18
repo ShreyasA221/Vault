@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../constants/app_strings.dart';
 import '../../shared/app_card.dart';
 import '../../shared/money.dart';
 import '../../shared/page_layout.dart';
@@ -10,7 +11,7 @@ import '../home/navigation_provider.dart';
 import '../portfolio/portfolio_data.dart';
 import 'dashboard_summary.dart';
 
-/// The three colours used for savings, fixed and recurring deposits.
+/// The colours used for each kind of holding.
 ///
 /// Defined once so the hero bar, the legend and every breakdown row agree.
 class BreakdownPalette {
@@ -21,6 +22,11 @@ class BreakdownPalette {
   static Color fixedDeposits(ColorScheme colors) => colors.tertiary;
 
   static Color recurringDeposits(ColorScheme colors) => colors.secondary;
+
+  static Color investments(ColorScheme colors) => colors.inversePrimary;
+
+  /// A gold tone that reads on light and dark backgrounds.
+  static Color metals(ColorScheme colors) => const Color(0xFFC9A227);
 
   static List<BarSegment> segmentsFor(
     BreakdownRow row,
@@ -44,6 +50,16 @@ class BreakdownPalette {
         value: row.recurringDeposits,
         color: recurringDeposits(colors),
         label: recurringLabel,
+      ),
+      BarSegment(
+        value: row.investments,
+        color: investments(colors),
+        label: BreakdownStrings.investments,
+      ),
+      BarSegment(
+        value: row.metals,
+        color: metals(colors),
+        label: BreakdownStrings.metals,
       ),
     ];
   }

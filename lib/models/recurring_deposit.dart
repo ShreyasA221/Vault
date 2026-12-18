@@ -56,6 +56,11 @@ class RecurringDeposit {
   final bool autoDebit;
 
   final RecurringDepositStatus status;
+
+  /// The day a prematurely closed deposit was actually closed. Interest
+  /// estimates stop here instead of at [maturityDate].
+  final DateTime? closedOn;
+
   final String? notes;
 
   final String createdAt;
@@ -75,6 +80,7 @@ class RecurringDeposit {
     this.linkedSavingsAccountId,
     this.autoDebit = false,
     this.status = RecurringDepositStatus.active,
+    this.closedOn,
     this.notes,
     required this.createdAt,
     required this.updatedAt,
@@ -83,6 +89,20 @@ class RecurringDeposit {
   bool get isActive => status == RecurringDepositStatus.active;
 
   bool get isMatured => status == RecurringDepositStatus.matured;
+
+  /// The last day this deposit earns interest: its closing date when it was
+  /// closed early, its maturity date otherwise.
+  DateTime get interestEndDate {
+    final closed = closedOn;
+
+    if (status == RecurringDepositStatus.prematurelyClosed &&
+        closed != null &&
+        closed.isBefore(maturityDate)) {
+      return closed;
+    }
+
+    return maturityDate;
+  }
 
   factory RecurringDeposit.fromMap(Map<String, dynamic> map) {
     return RecurringDeposit(
@@ -102,6 +122,7 @@ class RecurringDeposit {
       status: RecurringDepositStatus.fromDatabase(
         map['status'] as String,
       ),
+      closedOn: DateTimeService.parse(map['closed_on'] as String?),
       notes: map['notes'] as String?,
       createdAt: map['created_at'] as String,
       updatedAt: map['updated_at'] as String,
@@ -122,12 +143,13 @@ class RecurringDeposit {
       'linked_savings_account_id': linkedSavingsAccountId,
       'auto_debit': autoDebit ? 1 : 0,
       'status': status.databaseValue,
+      'closed_on': DateTimeService.storeNullable(closedOn),
       'notes': notes,
       'created_at': createdAt,
       'updated_at': updatedAt,
     };
   }
-  
+
   RecurringDeposit copyWithId(int newId) {
   return RecurringDeposit(
     id: newId,
@@ -143,6 +165,7 @@ class RecurringDeposit {
     linkedSavingsAccountId: linkedSavingsAccountId,
     autoDebit: autoDebit,
     status: status,
+    closedOn: closedOn,
     notes: notes,
     createdAt: createdAt,
     updatedAt: updatedAt,
@@ -161,6 +184,11 @@ class RDInstallment {
   final DateTime? paidDate;
 
   final RDInstallmentStatus status;
+
+  /// Set when an auto-debit installment was marked unpaid by hand: the bank
+  /// did not take it, so it must not be settled automatically again.
+  final bool missedFlag;
+
   final String? notes;
 
   final String createdAt;
@@ -174,6 +202,7 @@ class RDInstallment {
     required this.amountDue,
     this.paidDate,
     this.status = RDInstallmentStatus.pending,
+    this.missedFlag = false,
     this.notes,
     required this.createdAt,
     required this.updatedAt,
@@ -198,6 +227,7 @@ class RDInstallment {
       status: RDInstallmentStatus.fromDatabase(
         map['status'] as String,
       ),
+      missedFlag: ((map['missed'] as int?) ?? 0) == 1,
       notes: map['notes'] as String?,
       createdAt: map['created_at'] as String,
       updatedAt: map['updated_at'] as String,
@@ -207,6 +237,7 @@ class RDInstallment {
   Map<String, dynamic> toMap() {
     return {
       'rd_id': rdId,
+      'missed': missedFlag ? 1 : 0,
       'installment_month': installmentMonth,
       'due_date': DateTimeService.store(dueDate),
       'amount_due': amountDue,
@@ -218,4 +249,46 @@ class RDInstallment {
       'updated_at': updatedAt,
     };
   }
+}
+
+/// Where an RD stands today, worked out from its installments.
+class RecurringDepositProgress {
+  final int totalCount;
+  final int paidCount;
+
+  /// Paise paid in so far.
+  final int paidAmount;
+
+  /// Installments past their due date and still unpaid.
+  final int missedCount;
+
+  /// The first unpaid installment, missed or upcoming.
+  final DateTime? nextDueDate;
+  final int? nextDueAmount;
+
+  const RecurringDepositProgress({
+    required this.totalCount,
+    required this.paidCount,
+    required this.paidAmount,
+    required this.missedCount,
+    this.nextDueDate,
+    this.nextDueAmount,
+  });
+
+  static const empty = RecurringDepositProgress(
+    totalCount: 0,
+    paidCount: 0,
+    paidAmount: 0,
+    missedCount: 0,
+  );
+
+  bool get isComplete => totalCount > 0 && paidCount >= totalCount;
+}
+
+/// An installment someone has to act on, with the deposit it belongs to.
+class DueInstallment {
+  final RDInstallment installment;
+  final RecurringDeposit deposit;
+
+  const DueInstallment({required this.installment, required this.deposit});
 }

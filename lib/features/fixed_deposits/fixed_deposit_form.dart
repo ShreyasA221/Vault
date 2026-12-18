@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/services/date_time_service.dart';
+import '../../app/services/interest_service.dart';
 import '../../constants/app_strings.dart';
 import '../../data/providers/bank_provider.dart';
 import '../../data/providers/savings_accounts_provider.dart';
@@ -9,17 +10,23 @@ import '../../data/providers/user_providers.dart';
 import '../../models/fixed_deposit.dart';
 import '../../shared/feedback.dart';
 import '../../shared/form_dialog.dart';
+import '../../shared/form_memory.dart';
 import '../../shared/linked_account_field.dart';
 import '../../shared/money.dart';
-import '../../shared/vault_dropdown.dart';
+import '../../shared/record_editors.dart';
+import '../../shared/term.dart';
 
 class FixedDepositFormResult {
   final FixedDeposit deposit;
   final List<int> holderIds;
 
+  /// The user chose "Save & add another".
+  final bool addAnother;
+
   const FixedDepositFormResult({
     required this.deposit,
     required this.holderIds,
+    this.addAnother = false,
   });
 }
 
@@ -27,10 +34,16 @@ class FixedDepositFormDialog extends ConsumerStatefulWidget {
   final FixedDeposit? deposit;
   final List<int> initialHolderIds;
 
+  /// When set, the form starts as this FD's renewal: same bank, holders,
+  /// term and payout, starting on its maturity date with its maturity
+  /// amount as the principal. Only the new rate needs typing.
+  final FixedDeposit? renewalOf;
+
   const FixedDepositFormDialog({
     super.key,
     this.deposit,
     this.initialHolderIds = const [],
+    this.renewalOf,
   });
 
   @override
@@ -46,6 +59,7 @@ class _FixedDepositFormDialogState
   late final TextEditingController _numberController;
   late final TextEditingController _principalController;
   late final TextEditingController _rateController;
+  late final TextEditingController _termController;
   late final TextEditingController _maturityAmountController;
   late final TextEditingController _notesController;
 
@@ -61,10 +75,19 @@ class _FixedDepositFormDialogState
   bool _autoRenewal = false;
   final Set<int> _selectedHolderIds = {};
 
+  /// Whether the maturity amount was typed by hand. Until it is, it is
+  /// worked out from the principal, rate and dates as they change.
+  late bool _maturityAmountEdited;
+
+  /// New records take the last bank and holders once the lists load.
+  bool _defaultsApplied = false;
+
   /// Set after a failed submit, so the date fields can show the problem.
   String? _dateError;
 
   bool get _isEditing => widget.deposit != null;
+
+  bool get _isRenewal => !_isEditing && widget.renewalOf != null;
 
   @override
   void initState() {
@@ -80,6 +103,11 @@ class _FixedDepositFormDialogState
     _rateController = TextEditingController(
       text: deposit?.interestRate.toString() ?? '',
     );
+    _termController = TextEditingController(
+      text: deposit == null
+          ? ''
+          : Term.describe(deposit.startDate, deposit.maturityDate),
+    );
     _maturityAmountController = TextEditingController(
       text: deposit == null ? '' : Money.toRupeeInput(deposit.maturityAmount),
     );
@@ -87,14 +115,38 @@ class _FixedDepositFormDialogState
 
     _bankId = deposit?.bankId;
     _linkedAccountId = deposit?.linkedSavingsAccountId;
-    _startDate = deposit?.startDate;
+    _startDate = deposit?.startDate ?? DateTimeService.today();
     _maturityDate = deposit?.maturityDate;
     _interestPayout = deposit?.interestPayout ?? InterestPayout.onMaturity;
     _compounding =
         deposit?.compoundingFrequency ?? CompoundingFrequency.quarterly;
     _autoRenewal = deposit?.autoRenewal ?? false;
+    _maturityAmountEdited = deposit != null;
 
     _selectedHolderIds.addAll(widget.initialHolderIds);
+    _defaultsApplied = deposit != null;
+
+    final old = widget.renewalOf;
+
+    if (deposit == null && old != null) {
+      // Interest paid out along the way was not added to the deposit, so
+      // only an on-maturity FD rolls its interest into the new principal.
+      final principal = old.interestPayout == InterestPayout.onMaturity
+          ? old.maturityAmount
+          : old.principalAmount;
+      final term = Term.describe(old.startDate, old.maturityDate);
+
+      _bankId = old.bankId;
+      _linkedAccountId = old.linkedSavingsAccountId;
+      _principalController.text = Money.toRupeeInput(principal);
+      _termController.text = term;
+      _startDate = old.maturityDate;
+      _maturityDate = Term.parse(term)?.maturityFrom(old.maturityDate);
+      _interestPayout = old.interestPayout;
+      _compounding = old.compoundingFrequency;
+      _autoRenewal = old.autoRenewal;
+      _defaultsApplied = true;
+    }
   }
 
   @override
@@ -103,6 +155,7 @@ class _FixedDepositFormDialogState
     _numberController.dispose();
     _principalController.dispose();
     _rateController.dispose();
+    _termController.dispose();
     _maturityAmountController.dispose();
     _notesController.dispose();
     super.dispose();
@@ -115,33 +168,82 @@ class _FixedDepositFormDialogState
   }
 
   String? _requiredRate(String? value) {
-    final rate = double.tryParse(value?.trim() ?? '');
-
-    return rate == null || rate < 0 || rate > 100
+    return Money.parseRate(value ?? '') == null
         ? DepositStrings.invalidRate
         : null;
   }
 
-  Future<void> _pickDate({required bool isStartDate}) async {
-    final selected = isStartDate ? _startDate : _maturityDate;
+  /// Fills in the maturity amount, unless it was typed by hand.
+  void _recalculate() {
+    if (_maturityAmountEdited) return;
 
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: selected ?? DateTimeService.today(),
-      firstDate: DateTime(1950),
-      lastDate: DateTime(2100),
+    final principal = Money.parseToPaise(_principalController.text);
+    final rate = Money.parseRate(_rateController.text);
+    final start = _startDate;
+    final maturity = _maturityDate;
+
+    if (principal == null ||
+        rate == null ||
+        start == null ||
+        maturity == null ||
+        maturity.isBefore(start)) {
+      return;
+    }
+
+    final value = InterestService.fixedDepositMaturityValue(
+      principal: principal,
+      rate: rate,
+      start: start,
+      maturity: maturity,
+      payout: _interestPayout,
+      compounding: _compounding,
     );
 
-    if (picked == null) return;
+    _maturityAmountController.text = Money.toRupeeInput(value);
+  }
+
+  void _onTermChanged(String text) {
+    final term = Term.parse(text);
+    final start = _startDate;
+
+    if (term == null || start == null) return;
 
     setState(() {
       _dateError = null;
+      _maturityDate = term.maturityFrom(start);
+      _recalculate();
+    });
+  }
 
-      if (isStartDate) {
-        _startDate = picked;
-      } else {
-        _maturityDate = picked;
+  void _onStartChanged(DateTime? value) {
+    setState(() {
+      _dateError = null;
+      _startDate = value;
+
+      // Keep the same term from the new start.
+      final term = Term.parse(_termController.text);
+
+      if (value != null && term != null) {
+        _maturityDate = term.maturityFrom(value);
       }
+
+      _recalculate();
+    });
+  }
+
+  void _onMaturityChanged(DateTime? value) {
+    setState(() {
+      _dateError = null;
+      _maturityDate = value;
+
+      final start = _startDate;
+
+      // Show the term the typed date amounts to.
+      if (value != null && start != null && value.isAfter(start)) {
+        _termController.text = Term.describe(start, value);
+      }
+
+      _recalculate();
     });
   }
 
@@ -171,7 +273,19 @@ class _FixedDepositFormDialogState
     });
   }
 
-  void _save() {
+  Future<void> _addBank() async {
+    final id = await editBank(context, ref);
+
+    if (id != null && mounted) setState(() => _bankId = id);
+  }
+
+  Future<void> _addMember() async {
+    final id = await addFamilyMember(context, ref);
+
+    if (id != null && mounted) _toggleHolder(id, true);
+  }
+
+  void _save({bool addAnother = false}) {
     if (!_formKey.currentState!.validate()) return;
 
     if (_startDate == null || _maturityDate == null) {
@@ -192,16 +306,31 @@ class _FixedDepositFormDialogState
 
     final now = DateTimeService.timestamp();
     final existing = widget.deposit;
+    final principal = Money.parseToPaise(_principalController.text)!;
+
+    // A name is optional: one is made from the bank and amount.
+    final bank = ref
+        .read(banksProvider)
+        .value
+        ?.where((bank) => bank.id == _bankId)
+        .firstOrNull;
+    final typedName = _nameController.text.trim();
+    final name = typedName.isNotEmpty
+        ? typedName
+        : FixedDepositStrings.defaultName(
+            bank?.shortName ?? '',
+            Money.formatWhole(principal),
+          );
 
     final deposit = FixedDeposit(
       id: existing?.id,
-      fdName: _nameController.text.trim(),
+      fdName: name,
       bankId: _bankId!,
       fdNumber: _numberController.text.trim().isEmpty
           ? null
           : _numberController.text.trim(),
-      principalAmount: Money.parseToPaise(_principalController.text)!,
-      interestRate: double.parse(_rateController.text.trim()),
+      principalAmount: principal,
+      interestRate: Money.parseRate(_rateController.text)!,
       startDate: _startDate!,
       maturityDate: _maturityDate!,
       maturityAmount: Money.parseToPaise(_maturityAmountController.text)!,
@@ -210,6 +339,7 @@ class _FixedDepositFormDialogState
       linkedSavingsAccountId: _linkedAccountId,
       autoRenewal: _autoRenewal,
       status: existing?.status ?? FixedDepositStatus.active,
+      closedOn: existing?.closedOn,
       notes: _notesController.text.trim().isEmpty
           ? null
           : _notesController.text.trim(),
@@ -222,6 +352,7 @@ class _FixedDepositFormDialogState
       FixedDepositFormResult(
         deposit: deposit,
         holderIds: _selectedHolderIds.toList(),
+        addAnother: addAnother,
       ),
     );
   }
@@ -251,86 +382,63 @@ class _FixedDepositFormDialogState
         if (bank.id != null) bank.id!: bank,
     };
 
+    if (!_defaultsApplied) {
+      _defaultsApplied = true;
+      _bankId ??= FormMemory.defaultBank(bankMap.keys);
+
+      if (_selectedHolderIds.isEmpty) {
+        _selectedHolderIds.addAll(
+          FormMemory.defaultHolders(users.map((user) => user.id)),
+        );
+      }
+    }
+
     return FormDialogShell(
       title: _isEditing
           ? FixedDepositStrings.editTitle
-          : FixedDepositStrings.addTitle,
-      description: FixedDepositStrings.formDescription,
+          : _isRenewal
+              ? FixedDepositStrings.renewTitle
+              : FixedDepositStrings.addTitle,
+      description: _isRenewal
+          ? FixedDepositStrings.renewDescription(widget.renewalOf!.fdName)
+          : FixedDepositStrings.formDescription,
       formKey: _formKey,
       onCancel: () => Navigator.pop(context),
       onSubmit: _save,
+      onSubmitAndAddAnother: _isEditing || _isRenewal
+          ? null
+          : () => _save(addAnother: true),
       submitLabel: _isEditing
           ? CommonStrings.saveChanges
-          : FixedDepositStrings.addSubmit,
+          : _isRenewal
+              ? FixedDepositStrings.renewSubmit
+              : FixedDepositStrings.addSubmit,
       children: [
-        FormRow(
-          children: [
-            TextFormField(
-              controller: _nameController,
-              textCapitalization: TextCapitalization.words,
-              decoration: const InputDecoration(
-                labelText: DepositStrings.depositName,
-                prefixIcon: Icon(Icons.badge_outlined, size: 19),
-              ),
-              validator: (value) => value == null || value.trim().isEmpty
-                  ? DepositStrings.enterDepositName
-                  : null,
-            ),
-            TextFormField(
-              controller: _numberController,
-              decoration: const InputDecoration(
-                labelText: FixedDepositStrings.number,
-                hintText: CommonStrings.optional,
-                prefixIcon: Icon(Icons.numbers_rounded, size: 19),
-              ),
-            ),
-          ],
-        ),
-        VaultDropdownField<int>(
-          initialValue: _bankId,
-          decoration: const InputDecoration(
-            labelText: DepositStrings.bank,
-            prefixIcon: Icon(Icons.account_balance_outlined, size: 19),
-          ),
-          items: banks
-              .where((bank) => bank.id != null)
-              .map(
-                (bank) => VaultDropdownItem(
-                  value: bank.id!,
-                  label: '${bank.shortName} - ${bank.branchName}',
-                ),
-              )
-              .toList(),
+        BankPickerField(
+          banks: banks,
+          value: _bankId,
           onChanged: (value) => setState(() => _bankId = value),
-          validator: (value) =>
-              value == null ? DepositStrings.selectBank : null,
+          onAddBank: _addBank,
         ),
         FormRow(
           children: [
             TextFormField(
               controller: _principalController,
+              autofocus: !_isEditing && !_isRenewal,
               keyboardType: const TextInputType.numberWithOptions(
                 decimal: true,
               ),
               decoration: const InputDecoration(
                 labelText: FixedDepositStrings.principal,
+                hintText: FormStrings.amountHint,
                 prefixText: '₹ ',
               ),
               validator: _requiredAmount,
-            ),
-            TextFormField(
-              controller: _maturityAmountController,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              decoration: const InputDecoration(
-                labelText: DepositStrings.maturityAmount,
-                prefixText: '₹ ',
-              ),
-              validator: _requiredAmount,
+              onChanged: (_) => setState(_recalculate),
             ),
             TextFormField(
               controller: _rateController,
+              autofocus: _isRenewal,
               keyboardType: const TextInputType.numberWithOptions(
                 decimal: true,
               ),
@@ -339,6 +447,7 @@ class _FixedDepositFormDialogState
                 suffixText: '%',
               ),
               validator: _requiredRate,
+              onChanged: (_) => setState(_recalculate),
             ),
           ],
         ),
@@ -347,13 +456,19 @@ class _FixedDepositFormDialogState
             DateFormField(
               label: DepositStrings.startDate,
               value: _startDate,
-              onTap: () => _pickDate(isStartDate: true),
+              isRequired: true,
+              onChanged: _onStartChanged,
               errorText: _dateError == null ? null : ' ',
+            ),
+            TermFormField(
+              controller: _termController,
+              onChanged: _onTermChanged,
             ),
             DateFormField(
               label: DepositStrings.maturityDate,
               value: _maturityDate,
-              onTap: () => _pickDate(isStartDate: false),
+              isRequired: true,
+              onChanged: _onMaturityChanged,
               errorText: _dateError,
             ),
           ],
@@ -364,21 +479,65 @@ class _FixedDepositFormDialogState
               label: FixedDepositStrings.payout,
               value: _interestPayout,
               options: InterestPayout.options,
-              onChanged: (value) => setState(() => _interestPayout = value),
+              onChanged: (value) => setState(() {
+                _interestPayout = value;
+                _recalculate();
+              }),
             ),
             ChoiceFormField<CompoundingFrequency>(
               label: FixedDepositStrings.compounding,
               value: _compounding,
               options: CompoundingFrequency.options,
-              onChanged: (value) => setState(() => _compounding = value),
+              onChanged: (value) => setState(() {
+                _compounding = value;
+                _recalculate();
+              }),
             ),
           ],
+        ),
+        TextFormField(
+          controller: _maturityAmountController,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: InputDecoration(
+            labelText: DepositStrings.maturityAmount,
+            prefixText: '₹ ',
+            helperText: _maturityAmountEdited
+                ? null
+                : FormStrings.maturityAmountCalculated,
+          ),
+          validator: _requiredAmount,
+          onChanged: (text) => setState(() {
+            _maturityAmountEdited = text.trim().isNotEmpty;
+            _recalculate();
+          }),
         ),
         HolderSelector(
           label: DepositStrings.depositHolders,
           users: users,
           selectedIds: _selectedHolderIds,
           onChanged: _toggleHolder,
+          onAddMember: _addMember,
+        ),
+        FormRow(
+          children: [
+            TextFormField(
+              controller: _nameController,
+              textCapitalization: TextCapitalization.words,
+              decoration: const InputDecoration(
+                labelText: DepositStrings.depositName,
+                hintText: FormStrings.nameOptionalHint,
+                prefixIcon: Icon(Icons.badge_outlined, size: 19),
+              ),
+            ),
+            TextFormField(
+              controller: _numberController,
+              decoration: const InputDecoration(
+                labelText: FixedDepositStrings.number,
+                hintText: CommonStrings.optional,
+                prefixIcon: Icon(Icons.numbers_rounded, size: 19),
+              ),
+            ),
+          ],
         ),
         LinkedAccountField(
           accounts: accounts,

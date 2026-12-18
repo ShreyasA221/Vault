@@ -5,17 +5,27 @@ import '../app/services/date_time_service.dart';
 /// [databaseValue] is what goes in the `account_type` column; [label] is what
 /// the user sees. Keep the two apart so wording can change without a
 /// migration.
+///
+/// PPF, EPF and insurance live in Investments now. Their old values stay so
+/// an account saved with one still reads back as itself, but they are no
+/// longer offered for new accounts.
 enum SavingsAccountType {
   savings('Savings', 'Savings'),
-  ppf('PPF', 'PPF'),
-  epf('EPF', 'EPF'),
-  lic('LIC', 'LIC'),
-  other('Other', 'Other');
+  current('Current', 'Current'),
+  other('Other', 'Other'),
+  ppf('PPF', 'PPF', legacy: true),
+  epf('EPF', 'EPF', legacy: true),
+  lic('LIC', 'LIC', legacy: true);
 
   final String databaseValue;
   final String label;
+  final bool legacy;
 
-  const SavingsAccountType(this.databaseValue, this.label);
+  const SavingsAccountType(
+    this.databaseValue,
+    this.label, {
+    this.legacy = false,
+  });
 
   static SavingsAccountType fromDatabase(String value) {
     return SavingsAccountType.values.firstWhere(
@@ -24,9 +34,14 @@ enum SavingsAccountType {
     );
   }
 
-  /// Options for a dropdown, in declaration order.
-  static Map<SavingsAccountType, String> get options => {
-        for (final type in SavingsAccountType.values) type: type.label,
+  /// Options for a dropdown. [current] is included even when it is a legacy
+  /// type, so editing an old account does not lose its type.
+  static Map<SavingsAccountType, String> optionsFor(
+    SavingsAccountType current,
+  ) =>
+      {
+        for (final type in SavingsAccountType.values)
+          if (!type.legacy || type == current) type: type.label,
       };
 }
 
@@ -141,6 +156,9 @@ class SavingsAccount {
     String? notes,
     String? createdAt,
     String? updatedAt,
+
+    /// Clears [closedOn], since passing null for it keeps the current value.
+    bool clearClosedOn = false,
   }) {
     return SavingsAccount(
       id: id ?? this.id,
@@ -149,7 +167,7 @@ class SavingsAccount {
       accountNumber: accountNumber ?? this.accountNumber,
       accountType: accountType ?? this.accountType,
       openedOn: openedOn ?? this.openedOn,
-      closedOn: closedOn ?? this.closedOn,
+      closedOn: clearClosedOn ? null : (closedOn ?? this.closedOn),
       status: status ?? this.status,
       interestRate: interestRate ?? this.interestRate,
       notes: notes ?? this.notes,

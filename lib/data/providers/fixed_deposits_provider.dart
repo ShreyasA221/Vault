@@ -17,17 +17,6 @@ final fixedDepositsProvider =
   FixedDepositsNotifier.new,
 );
 
-/// Holder ids for one fixed deposit, cached per deposit id.
-final fixedDepositHolderIdsProvider =
-    FutureProvider.family<List<int>, int>((ref, fdId) async {
-  // Holders change when a deposit is saved, so follow the list.
-  await ref.watch(fixedDepositsProvider.future);
-
-  final repository = await ref.watch(fixedDepositRepositoryProvider.future);
-
-  return repository.getHolderIds(fdId);
-});
-
 /// Holder ids for every fixed deposit at once, for the dashboard.
 final fixedDepositHoldersMapProvider =
     FutureProvider<Map<int, List<int>>>((ref) async {
@@ -71,8 +60,12 @@ class FixedDepositsNotifier extends AsyncNotifier<List<FixedDeposit>> {
     await _refresh();
   }
 
-  Future<void> updateStatus(int fdId, FixedDepositStatus status) async {
-    await _repository.updateStatus(fdId, status);
+  Future<void> updateStatus(
+    int fdId,
+    FixedDepositStatus status, {
+    DateTime? closedOn,
+  }) async {
+    await _repository.updateStatus(fdId, status, closedOn: closedOn);
     await _refresh();
   }
 

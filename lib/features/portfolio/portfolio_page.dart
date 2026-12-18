@@ -221,6 +221,8 @@ class _EntryTile extends StatelessWidget {
         savings: entry.savings,
         fixedDeposits: entry.fixedDeposits,
         recurringDeposits: entry.recurringDeposits,
+        investments: entry.investments,
+        metals: entry.metals,
       ),
       colors,
       savingsLabel: BreakdownStrings.savings,
@@ -448,6 +450,22 @@ class _DetailScaffold extends ConsumerWidget {
                           ),
                       ],
                     ),
+                    if (holdings.investments.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      HoldingsSection(
+                        title: NavStrings.investments,
+                        count: holdings.investments.length,
+                        total: (entry?.investments ?? 0) +
+                            (entry?.metals ?? 0),
+                        rows: [
+                          for (final investment in holdings.investments)
+                            InvestmentHoldingRow(
+                              key: ValueKey('i${investment.id}'),
+                              investment: investment,
+                            ),
+                        ],
+                      ),
+                    ],
                     if (trailing != null) ...[
                       const SizedBox(height: 16),
                       trailing!,

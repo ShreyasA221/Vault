@@ -23,6 +23,7 @@ class AppStrings {
 /// Words reused across screens.
 class CommonStrings {
   CommonStrings._();
+  static const String all = 'All';
 
   static const String cancel = 'Cancel';
   static const String save = 'Save';
@@ -54,6 +55,68 @@ class CommonStrings {
 
   static const String nothingMatchesFilter = 'Nothing matches this filter';
   static const String cannotBeUndone = 'This cannot be undone.';
+
+  // Tables
+  static const String total = 'Total';
+  static const String search = 'Search name, bank, holder, notes…';
+  static const String noNotes = 'No notes.';
+  static const String dueToday = 'Matures today';
+
+  static String dueIn(int days) =>
+      days == 1 ? 'Tomorrow' : 'in ${_span(days)}';
+
+  static String overdueBy(int days) => 'Overdue ${_span(days)}';
+
+  /// `12 days`, `3 mo`, `1 yr 2 mo`: short enough for a table cell.
+  static String _span(int days) {
+    if (days < 60) return '$days ${days == 1 ? 'day' : 'days'}';
+
+    final months = (days / 30.44).round();
+
+    if (months < 12) return '$months mo';
+
+    final years = months ~/ 12;
+    final rest = months % 12;
+
+    return rest == 0 ? '$years yr' : '$years yr $rest mo';
+  }
+
+  static String noMatches(String query) => 'Nothing matches "$query"';
+}
+
+/// Column headings shared by the record tables.
+class ColumnStrings {
+  ColumnStrings._();
+
+  static const String name = 'Name';
+  static const String bank = 'Bank';
+  static const String holders = 'Holders';
+  static const String principal = 'Principal';
+  static const String rate = 'Rate';
+  static const String started = 'Started';
+  static const String matures = 'Matures';
+  static const String maturityValue = 'At maturity';
+  static const String status = 'Status';
+  static const String monthly = 'Monthly';
+  static const String paidSoFar = 'Paid so far';
+  static const String nextInstallment = 'Next installment';
+  static const String balance = 'Balance';
+  static const String type = 'Type';
+  static const String accountNumber = 'Account no.';
+  static const String branch = 'Branch';
+  static const String ifsc = 'IFSC';
+  static const String shortName = 'Short name';
+  static const String notes = 'Notes';
+  static const String number = 'Number';
+  static const String linkedAccount = 'Linked account';
+  static const String payout = 'Interest payout';
+  static const String autoRenewal = 'Auto-renewal';
+  static const String autoDebit = 'Auto-debit';
+  static const String dueDay = 'Due day';
+  static const String openedOn = 'Opened';
+  static const String closedOn = 'Closed';
+  static const String yes = 'Yes';
+  static const String no = 'No';
 }
 
 /// The sidebar and top bar.
@@ -66,6 +129,7 @@ class NavStrings {
   static const String fixedDeposits = 'Fixed Deposits';
   static const String recurringDeposits = 'Recurring Deposits';
   static const String portfolio = 'Portfolio';
+  static const String investments = 'Investments';
   static const String configuration = 'Configuration';
   static const String settings = 'Settings';
 
@@ -82,43 +146,85 @@ class NavStrings {
 class DashboardStrings {
   DashboardStrings._();
 
-  static const String intro = 'Here is your family investment portfolio.';
+  static const String intro =
+      'Where the family\'s money is, what needs paying, and what frees up '
+      'soon.';
   static const String loadFailed = 'Unable to load your portfolio.';
 
-  static const String monthlyRdCommitment = 'Monthly RD Commitment';
-  static const String monthlyRdCommitmentHint =
-      'Total monthly installments';
-  static const String maturedDeposits = 'Matured Deposits';
-  static const String maturedHint = 'Fixed and recurring deposits matured';
-  static const String activeRecords = 'Active Deposits';
+  // Liquidity
+  static const String available = 'Available now';
+  static const String availableHint = 'Bank balances and matured deposits';
+  static const String breakable = 'In deposits';
+  static const String breakableHint = 'Running FDs and RDs, breakable early';
+  static const String locked = 'Locked';
+  static const String lockedHint = 'PPF, EPF and insurance premiums paid';
+  static const String metals = 'Gold & silver';
+  static const String metalsHint = 'At the rate you entered';
+  static const String metalsAtCost =
+      'Some gold or silver is counted at what it cost. Set today\'s rate on '
+      'the Investments page for a current value.';
 
-  static String activeBreakdown(int fds, int rds) =>
-      '$fds FDs${CommonStrings.separator}$rds RDs';
-  static const String fdTag = 'FD';
-  static const String rdTag = 'RD';
+  // Payments due
+  static const String paymentsDue = 'Payments due';
+  static String paymentsDueHint(String monthly) =>
+      'RD installments this month and premiums in the next 30 days. '
+      'Auto-debit RDs pay themselves. RDs take $monthly a month in all.';
+  static const String nothingDue = 'Nothing to pay';
+  static const String nothingDueHint =
+      'Manual RD installments and insurance premiums will show up here.';
+  static const String markPaid = 'Paid';
+  static const String installmentTag = 'RD';
+  static const String premiumTag = 'Premium';
+  static const String paymentRecorded = 'Marked as paid';
+  static String paymentFailed(Object e) => 'Could not mark it paid: $e';
+  static String dueOn(String date) => 'Due $date';
+  static String overdueSince(String date) => 'Overdue since $date';
 
-
-  static const String upcomingMaturities = 'Upcoming maturities';
-
+  // Maturities
+  static const String upcomingMaturities = 'Coming up';
   static String upcomingWindow(int days) =>
-      'Deposits maturing in the next $days days';
-
-  static const String noUpcomingMaturities = 'No upcoming maturities';
+      'Money freeing up in the next $days days';
+  static const String noUpcomingMaturities = 'Nothing maturing soon';
   static const String noDepositsYet =
       'Your deposits will appear here once added.';
-
   static String nothingMaturingIn(int days) =>
       'Nothing matures in the next $days days.';
-
   static const String maturesToday = 'Matures today';
+  static const String fdTag = 'FD';
+  static const String rdTag = 'RD';
+  static const String ppfTag = 'PPF';
+  static const String insuranceTag = 'Policy';
+
+  // Stale balances
+  static String staleBalances(int count) =>
+      '$count ${count == 1 ? 'balance is' : 'balances are'} out of date '
+      'or missing, so the totals may be off.';
+  static const String updateBalances = 'Update balances';
+  static const String updateBalancesHint =
+      'Type the balances you have checked. Leave the rest blank and they '
+      'stay as they are.';
+  static String lastRecorded(String amount, String date) =>
+      'Last $amount on $date';
+  static const String neverRecorded = 'Never recorded';
+  static const String newBalance = 'Balance today';
+  static String balancesSaved(int count) =>
+      '$count ${count == 1 ? 'balance' : 'balances'} updated';
+  static String balancesFailed(Object e) => 'Could not save balances: $e';
+
+  // TDS
+  static const String tdsWatch = 'TDS watch';
+  static String tdsWatchHint(String year) =>
+      'Banks where a member\'s deposit interest for FY $year is near or over '
+      'the TDS limit. Consider Form 15G/15H or spreading deposits.';
+  static String tdsInterest(String amount) => '$amount interest this year';
 
   /// The banner shown when active deposits are past their maturity date.
   static String overdueBanner(int count) {
     final isOne = count == 1;
 
     return '$count active ${isOne ? 'deposit is' : 'deposits are'} past the '
-        'maturity date. Mark ${isOne ? 'it' : 'them'} as matured to keep '
-        'these totals accurate.';
+        'maturity date. Mark ${isOne ? 'it' : 'them'} as matured or renewed. '
+        'Until then ${isOne ? 'it counts' : 'they count'} as available money.';
   }
 }
 
@@ -185,10 +291,13 @@ class BreakdownStrings {
 
   static const String totalWorth = 'Total worth';
   static const String totalWorthHint =
-      'Account balances, deposit principal and instalments paid so far';
+      'Balances, deposit principal, RD installments paid, PPF and EPF '
+      'balances, premiums paid, and gold and silver';
   static const String savings = 'Savings';
   static const String fixedDeposits = 'Fixed deposits';
   static const String recurringDeposits = 'Recurring deposits';
+  static const String investments = 'PPF, EPF & insurance';
+  static const String metals = 'Gold & silver';
 
   static const String byPerson = 'By family member';
   static const String byPersonHint =
@@ -262,6 +371,8 @@ class DepositStrings {
   static String statusChanged(String name, String status) =>
       '$name marked as ${status.toLowerCase()}.';
 
+  static const String closedOnPrompt = 'Closed on';
+
   static String statusFailed(Object error) =>
       'Could not update the status: $error';
 
@@ -282,9 +393,24 @@ class FixedDepositStrings {
       'Track every fixed deposit, its maturity and who holds it.';
   static const String addButton = 'Add Fixed Deposit';
   static const String addTitle = 'Add fixed deposit';
+
+  /// The name given to an FD saved without one, e.g. `SBI FD ₹1,00,000`.
+  static String defaultName(String bank, String amount) =>
+      '$bank FD $amount'.trim();
   static const String editTitle = 'Edit fixed deposit';
+
+  // Renewal
+  static const String renew = 'Renew';
+  static const String renewTitle = 'Renew fixed deposit';
+  static const String renewSubmit = 'Renew';
+  static String renewDescription(String name) =>
+      'A new FD carrying on from "$name". Check the amount and type the new '
+      'rate. The old one is marked as matured.';
+  static const String renewed = 'FD renewed';
+
   static const String formDescription =
-      'Record the deposit, its maturity and who holds it.';
+      'Pick the bank and type the amount, rate and term. The maturity date '
+      'and amount are worked out for you.';
   static const String addSubmit = 'Add deposit';
 
   static const String loadFailed = 'Unable to load fixed deposits.';
@@ -325,9 +451,14 @@ class RecurringDepositStrings {
       'Track monthly commitments and tick off each installment.';
   static const String addButton = 'Add Recurring Deposit';
   static const String addTitle = 'Add recurring deposit';
+
+  /// The name given to an RD saved without one, e.g. `SBI RD ₹5,000/month`.
+  static String defaultName(String bank, String amount) =>
+      '$bank RD $amount/month'.trim();
   static const String editTitle = 'Edit recurring deposit';
   static const String addFormDescription =
-      'Installments are generated automatically from the schedule.';
+      'Type the installment, rate and term. The maturity date, amount and '
+      'monthly installments are worked out for you.';
 
   static String perMonth(String amount) => '$amount/month';
   static const String editFormDescription =
@@ -347,7 +478,8 @@ class RecurringDepositStrings {
   static const String invalidDueDay = 'Enter a day between 1 and 31';
   static const String autoDebit = 'Auto debit';
   static const String autoDebitHint =
-      'Installments are debited automatically by the bank.';
+      'The bank takes each installment on its due date, so Vault counts it '
+      'as paid. Mark one unpaid only if the bank missed it.';
 
   static String numberFootnote(String number) => 'RD No. $number';
 
@@ -384,6 +516,18 @@ class RecurringDepositStrings {
 
   static String installmentDue(String date) => 'Due $date';
 
+  static const String paidOnPrompt = 'Paid on';
+
+  static String progressLine(int paid, int total, int missed) =>
+      '$paid of $total'
+      '${missed > 0 ? '${CommonStrings.separator}$missed missed' : ''}';
+
+  static String nextDue(String amount, String date) => '$amount on $date';
+
+  static const String allPaid = 'All paid';
+  static const String autoDebitTag = 'Auto-debit';
+  static const String manualTag = 'Pay manually';
+
   static String installmentFailed(Object error) =>
       'Could not update the installment: $error';
 }
@@ -396,6 +540,11 @@ class AccountStrings {
       'Every bank account in the family and who holds it.';
   static const String addButton = 'Add Account';
   static const String addTitle = 'Add account';
+
+  /// The name given to an account saved without one, e.g.
+  /// `SBI Savings ••1234`.
+  static String defaultName(String bank, String type, String lastDigits) =>
+      '$bank $type${lastDigits.isEmpty ? '' : ' ••$lastDigits'}'.trim();
   static const String editTitle = 'Edit account';
   static const String formDescription =
       'Enter the account details and select its holders.';
@@ -458,15 +607,19 @@ class BankStrings {
       'Bank branches and their IFSC details.';
   static const String addButton = 'Add Bank';
   static const String addTitle = 'Add bank';
+
+  static const String bankNameHint = 'Start typing, e.g. State Bank';
+  static const String shortNameHint = 'Filled in for you';
   static const String editTitle = 'Edit bank';
   static const String formDescription =
-      'Each branch is stored as its own entry.';
+      'Only the bank name is needed. Add the branch and IFSC if you have '
+      'them to hand.';
   static const String addSubmit = 'Add bank';
 
   static const String loadFailed = 'Unable to load banks.';
   static const String emptyTitle = 'No banks added yet';
   static const String emptyMessage =
-      'Add a bank branch before recording accounts or deposits.';
+      'Add a bank here, or straight from any account or deposit form.';
 
   static const String bankName = 'Bank name';
   static const String shortName = 'Short name';
@@ -564,8 +717,30 @@ class BackupStrings {
   static const String title = 'Backup and restore';
 
   static String description(int maxBackups) =>
-      'Vault backs up its database automatically when it starts, and keeps '
-      'the $maxBackups most recent copies.';
+      'Vault backs up its database automatically once a day when it starts, '
+      'and keeps the last $maxBackups days. Manual backups are kept '
+      'separately.';
+
+  static const String export = 'Export to file…';
+  static const String restoreFromFile = 'Restore from file…';
+  static const String exportHint =
+      'Backups live on the same disk as your data. Export a copy to a USB '
+      'drive or another disk now and then, so a disk failure cannot take '
+      'both.';
+  static const String exportDialogTitle = 'Export Vault database';
+  static const String importDialogTitle = 'Choose a Vault backup';
+
+  static String exported(String path) => 'Database exported to $path';
+
+  static String exportFailed(Object error) =>
+      'Could not export the database: $error';
+
+  static String restoreFileMessage(String path) =>
+      'Vault will replace all current data with the backup in $path.'
+      '\n\nA copy of the current database is saved first, so this can be '
+      'undone by restoring the newest "Before restore" entry.';
+
+  static const String restoredFromFile = 'Database restored from file.';
 
   static const String backUpNow = 'Back up now';
   static const String created = 'Backup created.';
@@ -615,6 +790,40 @@ class FormStrings {
       'Unable to load banks or family members.';
 
   static String required(String field) => '$field is required';
+
+  // Saving
+  static const String saveAndAddAnother = 'Save & add another';
+  static const String saveShortcutHint = 'Ctrl+Enter to save';
+
+  // Dates
+  static const String dateHint = 'dd/mm/yyyy';
+  static const String openCalendar = 'Pick from calendar';
+  static const String dateRequired = 'Enter a date';
+  static const String dateFormat =
+      'Type a date like 15/01/2026 or 15 Jan 2026';
+
+  static String dateOutOfRange(String first, String last) =>
+      'Must be between $first and $last';
+
+  // Term
+  static const String term = 'Term';
+  static const String termHint = 'e.g. 1y, 18m, 400d';
+  static const String termInvalid = 'Use years, months or days: 1y 6m';
+
+  // Amounts
+  static const String amountHint = 'e.g. 1,00,000 or 1L';
+  static const String maturityAmountCalculated =
+      'Worked out from the rate and term. Change it to match your receipt.';
+
+  // Names
+  static const String nameOptionalHint = 'Optional, named for you if blank';
+
+  // Adding from inside a form
+  static const String addBank = 'Add a bank';
+  static const String noBanksYet = 'No banks yet: add one with +';
+  static const String addMember = 'Add member';
+  static const String addFirstMemberHere =
+      'No family members yet. Add one with "Add member".';
 }
 
 /// The portfolio section: who holds what, and where it is held.
@@ -695,4 +904,165 @@ class InterestStrings {
       'the first holder alone.';
 
   static String limitIs(String amount) => 'Limit $amount';
+}
+
+/// PPF, EPF, insurance and gold or silver.
+class InvestmentStrings {
+  InvestmentStrings._();
+
+  static const String addButton = 'Add investment';
+  static const String addTitle = 'Add investment';
+  static const String editTitle = 'Edit investment';
+  static const String addSubmit = 'Add investment';
+  static const String formDescription =
+      'PPF, EPF, insurance policies, and gold or silver you own.';
+  static const String emptyTitle = 'No investments yet';
+  static const String emptyMessage =
+      'Add PPF and EPF balances, LIC or PLI policies, and gold or silver '
+      'so they count in the family total.';
+  static const String loadFailed = 'Unable to load investments.';
+
+  static const String kind = 'Type';
+  static const String holders = 'Held by';
+  static const String name = 'Name';
+
+  // PPF / EPF
+  static const String ppfInstitution = 'Bank or post office';
+  static const String ppfNumber = 'PPF account no.';
+  static const String openedOn = 'Opened on';
+  static const String ppfMaturityCalculated =
+      '15 years after the end of the financial year it was opened in.';
+  static const String employer = 'Employer';
+  static const String uan = 'UAN / member ID';
+  static const String joinedOn = 'Joined on';
+  static const String balance = 'Current balance';
+  static const String balanceAsOf = 'Balance as of';
+  static const String updateBalance = 'Update balance';
+  static const String balanceUpdated = 'Balance updated';
+
+  // Insurance
+  static const String insurer = 'Insurer';
+  static const String insurerHint = 'LIC, PLI…';
+  static const String policyNumber = 'Policy no.';
+  static const String policyStart = 'Policy start';
+  static const String policyMaturity = 'Maturity date';
+  static const String premium = 'Premium';
+  static const String frequency = 'Paid';
+  static const String nextPremium = 'Next premium due';
+  static const String sumAssured = 'Sum assured';
+  static const String maturityAmount = 'Maturity amount';
+  static const String premiumPaid = 'Premium marked paid';
+  static const String markPremiumPaid = 'Mark premium paid';
+  static const List<String> insurers = [
+    'LIC',
+    'PLI',
+    'RPLI',
+    'HDFC Life',
+    'SBI Life',
+    'ICICI Prudential Life',
+    'Max Life',
+    'Tata AIA Life',
+    'Bajaj Allianz Life',
+  ];
+
+  // Metal
+  static const String metal = 'Metal';
+  static const String purity = 'Purity';
+  static const String weight = 'Weight';
+  static const String weightHint = 'grams';
+  static const String invalidWeight = 'Enter the weight in grams';
+  static const String purchasedOn = 'Bought on';
+  static const String purchaseAmount = 'Paid';
+  static const String jeweller = 'Jeweller';
+  static const String rateNotSet = 'Set today\'s rate to value this';
+  static const String atCost = 'at cost';
+
+  // Rates
+  static const String rates = 'Gold & silver rates';
+  static const String ratesHint =
+      'Rate per gram of 24K gold and 999 silver. Lower purities are valued '
+      'in proportion. Update it whenever you want a fresh total.';
+  static const String goldRate = 'Gold 24K, per gram';
+  static const String silverRate = 'Silver 999, per gram';
+  static const String saveRates = 'Save rates';
+  static const String ratesSaved = 'Rates saved';
+  static const String ratesNotSet = 'Rates not set';
+
+  static String ratesUpdated(String date) => 'Updated $date';
+
+  // Columns and facts
+  static const String reference = 'Reference';
+  static const String value = 'Worth today';
+  static const String unlocks = 'Unlocks';
+  static const String atRetirement = 'At retirement';
+  static const String details = 'Details';
+  static const String premiumsPaid = 'Premiums paid';
+
+  static String premiumLine(String amount, String frequency) =>
+      '$amount ${frequency.toLowerCase()}';
+
+  static String premiumsPaidLine(int count, String amount) =>
+      '$count paid · $amount';
+
+  static String metalLine(String weight, String purity) => '$weight · $purity';
+
+  static String grams(double g) =>
+      '${g == g.roundToDouble() ? g.toStringAsFixed(0) : g.toStringAsFixed(2)} g';
+
+  static String asOf(String date) => 'as of $date';
+
+  static String defaultName(String kind, String detail) =>
+      detail.isEmpty ? kind : '$kind · $detail';
+
+  // Results
+  static const String added = 'Investment added';
+  static const String updated = 'Investment updated';
+  static const String deleted = 'Investment deleted';
+  static const String closed = 'Marked closed';
+  static const String reopened = 'Reopened';
+  static const String markClosed = 'Mark closed';
+  static const String reopen = 'Reopen';
+  static const String deleteTitle = 'Delete investment?';
+
+  static String deleteMessage(String name) =>
+      '"$name" and its holders will be removed. This cannot be undone.';
+
+  static String saveFailed(Object e) => 'Could not save the investment: $e';
+  static String updateFailed(Object e) => 'Could not update: $e';
+  static String deleteFailed(Object e) => 'Could not delete: $e';
+}
+
+/// The interest CSV export.
+class InterestExportStrings {
+  InterestExportStrings._();
+
+  static const String button = 'Export CSV';
+  static const String tooltip =
+      'Every member\'s estimated interest for this year, one line per '
+      'deposit or account, for checking against Form 26AS.';
+  static const String dialogTitle = 'Save interest report';
+
+  static String fileName(String year) => 'Vault interest FY $year.csv';
+
+  static const List<String> header = [
+    'Financial year',
+    'Member',
+    'Bank',
+    'Branch',
+    'Type',
+    'Name',
+    'Number',
+    'Interest (Rs, estimated)',
+    'Counts for TDS',
+    'Joint holding',
+  ];
+
+  static const String fd = 'FD';
+  static const String rd = 'RD';
+  static const String savings = 'Savings';
+  static const String yes = 'Yes';
+  static const String no = 'No';
+
+  static String saved(String path) => 'Saved to $path';
+  static String failed(Object e) => 'Could not save the report: $e';
 }

@@ -100,6 +100,80 @@ class DateTimeService {
     return DateTime(year, month, day.clamp(1, lastDayOfMonth(year, month)));
   }
 
+  /// [value] moved by whole months, keeping the day where the month allows
+  /// and rolling back onto the last day where it does not: 31 Jan + 1 month
+  /// is 28 or 29 Feb.
+  static DateTime addMonths(DateTime value, int months) {
+    final index = value.year * 12 + (value.month - 1) + months;
+    final year = index ~/ 12;
+    final month = index % 12 + 1;
+
+    return dateInMonth(year, month, value.day);
+  }
+
+  /// [value] moved by whole days, on the calendar rather than by 24 hour
+  /// steps, so a daylight saving change cannot shift it.
+  static DateTime addDays(DateTime value, int days) {
+    return DateTime(value.year, value.month, value.day + days);
+  }
+
+  // ---------------------------------------------------------
+  // TYPED INPUT
+  // ---------------------------------------------------------
+
+  /// A date as a person types it, day first. Null when it cannot be read.
+  ///
+  /// Accepts `15/1/2026`, `15-01-26`, `15.1.2026`, `15012026`, `150126`,
+  /// `15 jan 2026`, `15 January 26`, and `today`. Two digit years are
+  /// taken as 20xx.
+  static DateTime? parseTyped(String input) {
+    final text = input.trim().toLowerCase();
+
+    if (text.isEmpty) return null;
+    if (text == 'today' || text == 't') return today();
+
+    int? day;
+    int? month;
+    int? year;
+
+    final numeric =
+        RegExp(r'^(\d{1,2})[/\-. ](\d{1,2})[/\-. ](\d{2}|\d{4})$')
+            .firstMatch(text);
+    final compact = RegExp(r'^(\d{2})(\d{2})(\d{2}|\d{4})$').firstMatch(text);
+    final named =
+        RegExp(r'^(\d{1,2})[\s\-/.]*([a-z]{3,9})[\s\-/.,]*(\d{2}|\d{4})$')
+            .firstMatch(text);
+
+    if (numeric != null || compact != null) {
+      final m = (numeric ?? compact)!;
+
+      day = int.parse(m.group(1)!);
+      month = int.parse(m.group(2)!);
+      year = int.parse(m.group(3)!);
+    } else if (named != null) {
+      day = int.parse(named.group(1)!);
+      year = int.parse(named.group(3)!);
+
+      final name = named.group(2)!;
+      final index = _monthNames.indexWhere(
+        (month) => name.startsWith(month.toLowerCase()),
+      );
+
+      if (index < 0) return null;
+
+      month = index + 1;
+    } else {
+      return null;
+    }
+
+    if (year < 100) year += 2000;
+
+    if (month < 1 || month > 12) return null;
+    if (day < 1 || day > lastDayOfMonth(year, month)) return null;
+
+    return DateTime(year, month, day);
+  }
+
   // ---------------------------------------------------------
   // KEYS AND FORMATTING
   // ---------------------------------------------------------
@@ -124,6 +198,11 @@ class DateTimeService {
   /// `dd MMM yyyy`, used in lists and on the dashboard.
   static String formatLong(DateTime value) {
     return '${_pad(value.day)} ${_monthNames[value.month - 1]} ${value.year}';
+  }
+
+  /// `dd MMM`, for dates close enough that the year is obvious.
+  static String formatDayMonth(DateTime value) {
+    return '${_pad(value.day)} ${_monthNames[value.month - 1]}';
   }
 
   /// `MMM yyyy`, for entries that describe a whole month.

@@ -1,4 +1,5 @@
 
+import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -33,6 +34,63 @@ class BackupSection extends ConsumerWidget {
         BackupStrings.createFailed(e),
         isError: true,
       );
+    }
+  }
+
+  Future<void> _export(BuildContext context, WidgetRef ref) async {
+    final path = await FilePicker.platform.saveFile(
+      dialogTitle: BackupStrings.exportDialogTitle,
+      fileName: BackupService.exportFileName(),
+      type: FileType.custom,
+      allowedExtensions: const ['db'],
+    );
+
+    if (path == null || !context.mounted) return;
+
+    try {
+      await ref.read(backupsProvider.notifier).exportTo(path);
+
+      if (!context.mounted) return;
+
+      showAppMessage(context, BackupStrings.exported(path));
+    } catch (e) {
+      if (!context.mounted) return;
+
+      showAppMessage(context, BackupStrings.exportFailed(e), isError: true);
+    }
+  }
+
+  Future<void> _restoreFromFile(BuildContext context, WidgetRef ref) async {
+    final picked = await FilePicker.platform.pickFiles(
+      dialogTitle: BackupStrings.importDialogTitle,
+      type: FileType.custom,
+      allowedExtensions: const ['db'],
+    );
+
+    final path = picked?.files.single.path;
+
+    if (path == null || !context.mounted) return;
+
+    final confirmed = await confirm(
+      context,
+      title: BackupStrings.restoreTitle,
+      message: BackupStrings.restoreFileMessage(path),
+      confirmLabel: CommonStrings.restore,
+      isDestructive: true,
+    );
+
+    if (!confirmed || !context.mounted) return;
+
+    try {
+      await ref.read(backupsProvider.notifier).restoreFromFile(path);
+
+      if (!context.mounted) return;
+
+      showAppMessage(context, BackupStrings.restoredFromFile);
+    } catch (e) {
+      if (!context.mounted) return;
+
+      showAppMessage(context, BackupStrings.restoreFailed(e), isError: true);
     }
   }
 
@@ -120,6 +178,31 @@ class BackupSection extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OutlinedButton.icon(
+                onPressed:
+                    backupsAsync.isLoading ? null : () => _export(context, ref),
+                icon: const Icon(Icons.save_alt_rounded, size: 18),
+                label: const Text(BackupStrings.export),
+              ),
+              OutlinedButton.icon(
+                onPressed: backupsAsync.isLoading
+                    ? null
+                    : () => _restoreFromFile(context, ref),
+                icon: const Icon(Icons.file_open_outlined, size: 18),
+                label: const Text(BackupStrings.restoreFromFile),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            BackupStrings.exportHint,
+            style: TextStyle(fontSize: 11, color: colors.onSurfaceVariant),
+          ),
+          const SizedBox(height: 12),
           backupsAsync.when(
             loading: () => const LoadingStateView(expand: false),
             error: (error, stackTrace) => ErrorStateView(

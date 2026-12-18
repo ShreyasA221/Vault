@@ -1,6 +1,8 @@
 # Miscellaneous
 *.class
 *.lock
+# An app commits its lock file so every build uses the same packages.
+!pubspec.lock
 *.log
 *.pyc
 *.swp
